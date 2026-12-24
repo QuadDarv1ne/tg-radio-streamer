@@ -32,12 +32,17 @@ dp = build_dispatcher(make_controller(cfg))
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
 
+# Vercel-rewrite /webhook -> /api/index передаёт функции ПЕРЕЗАПИСАННЫЙ путь,
+# поэтому дублируем маршруты для обоих вариантов пути.
 @app.get("/")
+@app.get("/health")
+@app.get("/api/index")
 async def health() -> dict:
     return {"ok": True, "service": "tg-radio-streamer webhook (Vercel)"}
 
 
 @app.post("/webhook")
+@app.post("/api/index")
 async def telegram_webhook(request: Request) -> dict:
     if cfg.webhook_secret and request.headers.get("X-Telegram-Bot-Api-Secret-Token", "") != cfg.webhook_secret:
         raise HTTPException(status_code=401, detail="неверный секрет вебхука")
