@@ -1,0 +1,491 @@
+"""FFmpeg-воркер: процессы стрима, автоперезапуск (watchdog) и control API.
+
+Запуск:  python -m streamer.worker
+Используется в Docker, systemd и на Fly.io/Railway.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import re
+import time
+from typing import Any
+
+import uvicorn
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+
+from .config import WorkerConfig
+from .ffmpeg import build_args
+from .notify import Notifier
+from .targets import Target, TargetStore, parse_seed
+
+log = logging.getLogger("streamer")
+
+NAME_RE = re.compile(r"^[a-zA-Z0-9_-]{1,32}$")
+RTMP_RE = re.compile(r"^rtmps?://", re.IGNORECASE)
+HTTP_RE = re.compile(r"^https?://", re.IGNORECASE)
+WATCHDOG_INTERVAL = 5.0  # сек между проверками процессов
+
+
+def mask_url(url: str) -> str:
+    """Прячет секретную часть RTMP-ключа, чтобы её можно было показывать в боте.
+
+    Telegram: rtmps://dc4-1.rtmp.t.me/s/2420223303:KEY  ->  .../2420223303:***
+    VK и др.: rtmp://push.host/live/KEY                 ->  .../live/**
+    """
+    if ":" in url.rsplit("/", 1)[-1]:  # ключ после последнего двоеточия (формат Telegram)
+        return re.sub(r":[^:/]+$", ":***", url)
+    return re.sub(r"/[^/]+$", "/***", url)  # ключ — последний сегмент пути
+
+
+class FFmpegProcess:
+    """Один запущенный ffmpeg: один источник -> одна RTMP-цель.
+
+    Помним правило «один источник на один ключ»: на каждую цель
+    запускается свой процесс. Stderr пишется в лог-файл (data/logs/<имя>.log) —
+    и ждём завершения процесса без PIPE, что надёжнее.
+    """
+
+    def __init__(self, name: str, args: list[str], log_path: str) -> None:
+        self.name = name
+        self.args = args
+        self.log_path = log_path
+        self.proc: asyncio.subprocess.Process | None = None
+        self.started_at: float | None = None
+        self.restarts = 0
+        self.stop_requested = False
+        self.crashed = False
+        self._log_fh = None
+
+    async def spawn(self) -> None:
+        self.stop_requested = False
+        log.info("[%s] запускаю ffmpeg", self.name)
+        os.makedirs(os.path.dirname(self.log_path) or ".", exist_ok=True)
+        self._log_fh = open(self.log_path, "ab")
+        try:
+            self.proc = await asyncio.create_subprocess_exec(
+                *self.args,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=self._log_fh,
+            )
+        except BaseException:
+            # не оставляем дескриптор открытым, если процесс не стартовал
+            self._log_fh.close()
+            self._log_fh = None
+            raise
+        self.started_at = time.monotonic()
+
+    @property
+    def last_error(self) -> str:
+        """Последняя строка лога ffmpeg (для показа в /status)."""
+        try:
+            with open(self.log_path, "rb") as fh:
+                fh.seek(0, os.SEEK_END)
+                size = fh.tell()
+                fh.seek(max(0, size - 4000))
+                lines = fh.read().decode("utf-8", errors="replace").strip().splitlines()
+                return lines[-1][-300:] if lines else ""
+        except OSError:
+            return ""
+
+    def is_running(self) -> bool:
+        return self.proc is not None and self.proc.returncode is None
+
+    @property
+    def returncode(self) -> int | None:
+        return self.proc.returncode if self.proc else None
+
+    def uptime(self) -> int:
+        if self.started_at and self.is_running():
+            return int(time.monotonic() - self.started_at)
+        return 0
+
+    async def stop(self, timeout: float = 8.0) -> None:
+        self.stop_requested = True
+        if not self.is_running():
+            return
+        assert self.proc
+        try:
+            self.proc.terminate()
+            await asyncio.wait_for(self.proc.wait(), timeout)
+        except asyncio.TimeoutError:
+            self.proc.kill()
+            await self.proc.wait()
+        log.info("[%s] ffmpeg остановлен", self.name)
+
+    def cleanup(self) -> None:
+        if self._log_fh is not None:
+            try:
+                self._log_fh.close()
+            except OSError:
+                pass
+            self._log_fh = None
+
+
+class StreamerWorker:
+    """Все ffmpeg-процессы + контрольный HTTP API + автоперезапуск упавших."""
+
+    def __init__(self, cfg: WorkerConfig) -> None:
+        cfg.validate()
+        self.cfg = cfg
+        self.store = TargetStore(os.path.join(cfg.data_dir, "targets.json"))
+        self.processes: dict[str, FFmpegProcess] = {}
+        self.notifier = Notifier(cfg.bot_token, cfg.admin_ids)
+        self.source = cfg.radio_url
+        self._started_at = time.monotonic()
+        self._last_spawn: dict[str, float] = {}
+        self._backoff: dict[str, float] = {}
+
+    # ---------- управление стримами ----------
+
+    async def seed_from_env(self) -> list[str]:
+        """Добавляет цели из SEED_TARGETS, если их ещё нет в хранилище.
+
+        Цели создаются включёнными только при AUTO_START=1 — иначе AUTO_START=0
+        не работал бы: watchdog сам поднимал бы любую включённую цель.
+        """
+        added: list[str] = []
+        for name, url in parse_seed(self.cfg.seed_targets):
+            if self.store.get(name) is None:
+                self.store.upsert(name, url, enabled=self.cfg.auto_start)
+                added.append(name)
+        return added
+
+    async def autostart(self) -> None:
+        added = await self.seed_from_env()
+        if added:
+            log.info("Добавлены цели из SEED_TARGETS: %s", ", ".join(added))
+        if not self.cfg.auto_start:
+            return
+        for target in self.store.all():
+            if target.enabled:
+                await self._spawn(target)
+
+    async def _spawn(self, target: Target) -> None:
+        old = self.processes.get(target.name)
+        # счётчики рестартов и флаг сбоя наследуются новым процессом:
+        # иначе /status всегда показывал 0 рестартов, а «поток стабилен»
+        # после сбоя никогда не отправлялось (новый процесс всегда «свежий»)
+        prev_restarts = old.restarts if old else 0
+        prev_crashed = old.crashed if old else False
+        if old:
+            if old.is_running():
+                await old.stop()
+            old.cleanup()
+        args = [
+            self.cfg.ffmpeg_bin,
+            *build_args(
+                source_url=self.source,
+                target_url=target.url,
+                video_mode=self.cfg.video_mode,
+                video_image=self.cfg.video_image,
+                video_size=self.cfg.video_size,
+                video_fps=self.cfg.video_fps,
+                video_bitrate=self.cfg.video_bitrate,
+            ),
+        ]
+        proc = FFmpegProcess(
+            target.name,
+            args,
+            os.path.join(self.cfg.data_dir, "logs", f"{target.name}.log"),
+        )
+        proc.restarts = prev_restarts
+        proc.crashed = prev_crashed
+        try:
+            await proc.spawn()
+        except FileNotFoundError as exc:
+            raise ValueError(
+                f"ffmpeg не найден ({self.cfg.ffmpeg_bin}). Установите его или задайте FFMPEG_BIN."
+            ) from exc
+        self.processes[target.name] = proc
+        self._last_spawn[target.name] = time.monotonic()
+        self._backoff.pop(target.name, None)
+
+    async def start(self, name: str | None = None) -> dict[str, Any]:
+        """Запустить все цели или одну конкретную."""
+        if name is None:
+            for target in self.store.all():
+                self.store.set_enabled(target.name, True)
+                await self._spawn(target)
+            return self.status()
+        target = self._get_or_raise(name)
+        self.store.set_enabled(name, True)
+        await self._spawn(target)
+        return self.status()
+
+    async def stop(self, name: str | None = None) -> dict[str, Any]:
+        """Остановить все цели или одну конкретную (цель выключается)."""
+        if name is None:
+            names = [t.name for t in self.store.all()]
+        else:
+            names = [self._get_or_raise(name).name]
+        for n in names:
+            self.store.set_enabled(n, False)
+            proc = self.processes.get(n)
+            if proc:
+                await proc.stop()
+                proc.cleanup()
+        return self.status()
+
+    async def toggle(self, name: str) -> dict[str, Any]:
+        target = self._get_or_raise(name)
+        if target.enabled:
+            return await self.stop(name)
+        return await self.start(name)
+
+    async def add_target(self, name: str, url: str) -> dict[str, Any]:
+        """Добавить цель или обновить её ключ (живой стрим перезапустится)."""
+        self._validate_name(name)
+        self._validate_rtmp(url)
+        existed = self.store.get(name)
+        self.store.upsert(name, url, enabled=existed.enabled if existed else True)
+        if existed and existed.enabled:
+            await self._spawn(self.store.get(name))  # type: ignore[arg-type]
+            self.notifier.notify(
+                f"rotate:{name}",
+                f"🔁 Ключ цели <b>{name}</b> обновлён, стрим перезапущен.",
+            )
+        return self.status()
+
+    async def remove_target(self, name: str) -> dict[str, Any]:
+        self._get_or_raise(name)
+        await self.stop(name)
+        self.store.remove(name)
+        self.processes.pop(name, None)
+        return self.status()
+
+    async def set_source(self, url: str) -> dict[str, Any]:
+        if not HTTP_RE.match(url):
+            raise ValueError("Источник должен быть http(s):// ссылкой")
+        self.source = url
+        for target in self.store.all():  # идущие стримы перезапускаются с новым источником
+            if target.enabled:
+                await self._spawn(target)
+        return self.status()
+
+    def status(self) -> dict[str, Any]:
+        targets: list[dict[str, Any]] = []
+        for t in self.store.all():
+            proc = self.processes.get(t.name)
+            targets.append(
+                {
+                    "name": t.name,
+                    "url_masked": mask_url(t.url),
+                    "enabled": t.enabled,
+                    "running": bool(proc and proc.is_running()),
+                    "uptime": proc.uptime() if proc else 0,
+                    "restarts": proc.restarts if proc else 0,
+                    "last_error": (proc.last_error[-200:] if proc and proc.last_error else ""),
+                }
+            )
+        return {
+            "ok": True,
+            "source": self.source,
+            "video_mode": self.cfg.video_mode,
+            "worker_uptime": int(time.monotonic() - self._started_at),
+            "targets": targets,
+        }
+
+    async def shutdown(self) -> None:
+        log.info("Останавливаю все стримы…")
+        for proc in self.processes.values():
+            await proc.stop()
+            proc.cleanup()
+
+    # ---------- watchdog ----------
+
+    async def watchdog(self) -> None:
+        """Следит, чтобы включённые цели стримились 24/7, и перезапускает упавшие."""
+        while True:
+            await asyncio.sleep(WATCHDOG_INTERVAL)
+            try:
+                await self._watchdog_tick()
+            except Exception:  # noqa: BLE001
+                log.exception("Ошибка в watchdog-цикле")
+
+    async def _watchdog_tick(self) -> None:
+        now = time.monotonic()
+        for target in self.store.all():
+            proc = self.processes.get(target.name)
+            if not target.enabled:
+                if proc and proc.is_running() and not proc.stop_requested:
+                    await proc.stop()  # страховка: выключенная цель не должна стримиться
+                continue
+            if proc is not None and proc.is_running():
+                if proc.crashed and proc.uptime() > 60:
+                    proc.crashed = False
+                    self._backoff.pop(target.name, None)
+                    self.notifier.notify(
+                        f"up:{target.name}",
+                        f"🟢 Цель <b>{target.name}</b>: поток стабилен после сбоя.",
+                    )
+                continue
+            # процесса нет или он умер
+            if proc is not None and not proc.stop_requested:
+                proc.restarts += 1
+                proc.crashed = True
+                proc.cleanup()
+                log.warning(
+                    "[%s] ffmpeg завершился (код %s), рестартов: %s",
+                    target.name, proc.returncode, proc.restarts,
+                )
+                self.notifier.notify(
+                    f"down:{target.name}",
+                    f"🔴 Цель <b>{target.name}</b>: процесс упал (код {proc.returncode}). Перезапускаю.",
+                )
+            wait = self._backoff.get(target.name, 0.0)
+            if now - self._last_spawn.get(target.name, 0.0) >= wait:
+                try:
+                    await self._spawn(target)
+                    # экспоненциальная пауза: 5 -> 10 -> 20 -> ... -> RESTART_BACKOFF_MAX
+                    self._backoff[target.name] = min(wait * 2 if wait else 5.0, self.cfg.restart_backoff_max)
+                except ValueError as exc:
+                    # не запускается (например, нет ffmpeg): тоже растим паузу,
+                    # чтобы не долбить попытки каждую секунду watchdog-цикла
+                    self._last_spawn[target.name] = now
+                    self._backoff[target.name] = min(wait * 2 if wait else 5.0, self.cfg.restart_backoff_max)
+                    self.notifier.notify(
+                        f"spawn:{target.name}",
+                        f"⚠️ Цель <b>{target.name}</b>: не запускается — {exc}",
+                    )
+
+    # ---------- control API ----------
+
+    def build_api(self) -> FastAPI:
+        app = FastAPI(title="tg-radio-streamer control API", docs_url=None, redoc_url=None, openapi_url=None)
+        token = self.cfg.control_token
+
+        @app.middleware("http")
+        async def check_token(request: Request, call_next):
+            if request.url.path in ("/", "/health"):
+                return await call_next(request)
+            if token and request.headers.get("X-Control-Token") != token:
+                return JSONResponse({"detail": "Неверный X-Control-Token"}, status_code=401)
+            return await call_next(request)
+
+        @app.get("/")
+        async def root() -> dict:
+            return {"ok": True, "service": "tg-radio-streamer worker"}
+
+        @app.get("/health")
+        async def health() -> dict:
+            return {"ok": True}
+
+        @app.get("/status")
+        async def status() -> dict:
+            return self.status()
+
+        @app.post("/start")
+        async def start(body: NameBody) -> dict:
+            return await self._safe(self.start, body.name)
+
+        @app.post("/stop")
+        async def stop(body: NameBody) -> dict:
+            return await self._safe(self.stop, body.name)
+
+        @app.post("/toggle")
+        async def toggle(body: ToggleBody) -> dict:
+            return await self._safe(self.toggle, body.name)
+
+        @app.post("/targets")
+        async def add_target(body: TargetBody) -> dict:
+            return await self._safe(self.add_target, body.name, body.url)
+
+        @app.delete("/targets/{name}")
+        async def remove_target(name: str) -> dict:
+            return await self._safe(self.remove_target, name)
+
+        @app.put("/source")
+        async def set_source(body: SourceBody) -> dict:
+            return await self._safe(self.set_source, body.url)
+
+        return app
+
+    @staticmethod
+    async def _safe(func, *args) -> dict:
+        try:
+            return await func(*args)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    # ---------- вспомогательное ----------
+
+    def _get_or_raise(self, name: str) -> Target:
+        target = self.store.get(name)
+        if target is None:
+            raise ValueError(f"Цель «{name}» не найдена. Список целей: /targets")
+        return target
+
+    @staticmethod
+    def _validate_name(name: str) -> None:
+        if not NAME_RE.match(name):
+            raise ValueError("Имя цели: латиница, цифры, «-» и «_», до 32 символов")
+
+    @staticmethod
+    def _validate_rtmp(url: str) -> None:
+        if not RTMP_RE.match(url):
+            raise ValueError("URL цели должен начинаться с rtmps:// (Telegram) или rtmp://")
+
+
+# ---------- модели запросов control API (обязательно на уровне модуля:
+# FastAPI резолвит аннотации через globals модуля, локальные классы не находит) ----------
+
+
+class NameBody(BaseModel):
+    name: str | None = None
+
+
+class ToggleBody(BaseModel):
+    name: str
+
+
+class TargetBody(BaseModel):
+    name: str
+    url: str
+
+
+class SourceBody(BaseModel):
+    url: str
+
+
+async def run_worker(cfg: WorkerConfig, host: str | None = None, port: int | None = None) -> None:
+    """Точка входа: autostart + watchdog + HTTP API."""
+    worker = StreamerWorker(cfg)
+    await worker.autostart()
+    server = uvicorn.Server(
+        uvicorn.Config(
+            worker.build_api(),
+            host=host or cfg.control_host,
+            port=port or cfg.control_port,
+            log_level="info",
+            access_log=False,
+        )
+    )
+    watchdog_task = asyncio.create_task(worker.watchdog())
+    try:
+        await server.serve()
+    finally:
+        watchdog_task.cancel()
+        try:
+            await watchdog_task
+        except asyncio.CancelledError:
+            pass
+        await worker.shutdown()
+
+
+def main() -> None:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
+    )
+    try:
+        asyncio.run(run_worker(WorkerConfig()))
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,52 @@
+"""Локальный режим «всё в одном процессе»: бот (long polling) + FFmpeg-стример.
+
+Запуск:
+    python run_local.py
+
+Это самый простой способ: не нужен ни webhook, ни белый IP, ни control API.
+Бот сам опрашивает Telegram, стример живёт рядом в том же процессе.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+
+from aiogram import Bot
+from aiogram.client.default import DefaultBotProperties
+
+from bot.config import BotConfig
+from bot.controller import LocalController
+from bot.handlers import build_dispatcher, register_bot_menu
+from streamer.config import WorkerConfig
+from streamer.worker import StreamerWorker
+
+
+async def main() -> None:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
+    )
+    bcfg = BotConfig()
+    if not bcfg.bot_token:
+        raise SystemExit("TELEGRAM_BOT_TOKEN не задан (см. .env.example)")
+
+    worker = StreamerWorker(WorkerConfig())
+    await worker.autostart()
+
+    bot = Bot(bcfg.bot_token, default=DefaultBotProperties(parse_mode="HTML"))
+    dp = build_dispatcher(LocalController(worker))
+    await register_bot_menu(bot)
+
+    logging.info("Бот запущен (long polling). Ctrl+C — остановка бота и стримов.")
+    try:
+        await dp.start_polling(bot)
+    finally:
+        await worker.shutdown()
+        await bot.session.close()
+
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        pass

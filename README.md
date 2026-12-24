@@ -1,0 +1,281 @@
+# 📻 tg-radio-streamer
+
+Telegram-бот + FFmpeg-стример: гонит интернет-радио (по умолчанию — **Radio Paradise**) в Telegram-эфир, VK и любые RTMP/RTMPS-цели **24/7**, с кнопками управления, уведомлениями о сбоях и сменой ключей на лету.
+
+- **Бот** — aiogram 3: работает на **Vercel** и **Netlify** (webhook) или **локально** (long polling).
+- **Стример (воркер)** — FFmpeg под надзором watchdog: **VPS/Docker/systemd**, **домашний ПК**, **Fly.io/Railway**.
+- Одновременный стрим в несколько целей: оба ваших Telegram-эфира + VK сразу.
+- Автоперезапуск упавших процессов, уведомления админу, ротация RTMP-ключей через бота.
+
+Проверено на Python 3.12 / FFmpeg 7.1 / aiogram 3.34 / FastAPI 0.128: воркер, control API,
+watchdog-рестарты, обе serverless-точки и реальная запись потока Radio Paradise (звук
+копируется без перекодирования, AAC 320 kbps).
+
+## ⚠️ Сначала о безопасности
+
+RTMP-ключи, которые вы вставляли в переписку, считаются **скомпрометированными** — их видел
+любой, у кого есть доступ к чату. Перезапустите эфиры и получите новые ключи, старые строки
+нигде в этом проекте не используются. Ключи живут только в `.env` и `data/targets.json`
+на машине воркера — оба файла в `.gitignore`, не коммитьте их.
+
+## Архитектура: почему не «всё на Vercel/Netlify»
+
+Vercel и Netlify — serverless-платформы: функция живёт секунды (лимит порядка 10 с на вызов).
+FFmpeg-стрим — непрерывный процесс на часы и дни, там ему места нет. Поэтому проект разделён
+на две части, которые можно запускать и вместе, и по отдельности:
+
+```
+        Telegram (вы)
+             │
+             ▼
+  ┌─────────────────────────┐   HTTP + токен   ┌──────────────────────────────┐
+  │ БОТ (aiogram 3)         │ ───────────────▶ │ СТРИМЕР-ВОРКЕР (FFmpeg)      │
+  │ • Vercel: api/index.py  │                  │ • python -m streamer.worker  │
+  │ • Netlify: netlify/…    │                  │ • control API на :8080       │
+  │ • Локально: run_local  │                  │ • watchdog: рестарты 24/7    │
+  └─────────────────────────┘                  │ • уведомления админу         │
+                                               └──────────────┬───────────────┘
+                                                              │ RTMPS / RTMP
+                                    ┌─────────────────────────┼──────────────────┐
+                                    ▼                         ▼                  ▼
+                              Telegram-эфир 1            Telegram-эфир 2     VK / YouTube / …
+```
+
+- **Воркер** держит по одному процессу ffmpeg на каждую цель, переживает падения (watchdog
+  с экспоненциальной паузой 5→60 с), пишет логи каждой цели в `data/logs/<имя>.log`.
+- **Бот** командами и кнопками управляет стримером: локально — прямым вызовом, на
+  serverless — через control API воркера (`X-Control-Token`).
+- **Локальный режим** (`run_local.py`): бот и стример — один процесс, HTTP не нужен вовсе;
+  белый IP не требуется (long polling сам дотягивается до Telegram).
+
+## Быстрый старт: всё локально (5 минут)
+
+Нужны Python 3.10+ и ffmpeg в PATH (`apt install ffmpeg` / `winget install Gyan.FFmpeg`).
+
+```bash
+cp .env.example .env        # впишите TELEGRAM_BOT_TOKEN, ADMIN_IDS, SEED_TARGETS
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+python run_local.py
+```
+
+Бот стартует (long polling), цели из `SEED_TARGETS` автоматически уходят в эфир.
+Откройте бота в Telegram: `/status`, `/play`, кнопки под сообщениями. Бота можно добавить
+и в группу (дайте ему права администратора) — команды работают там же.
+
+Windows — то же самое: `py -3 -m venv .venv`, `.venv\Scripts\activate`.
+Совсем простой вариант без бота — `deploy/windows/radio.ps1`.
+
+## Переменные окружения (.env)
+
+| Переменная | Где нужна | По умолчанию | Описание |
+|---|---|---|---|
+| `TELEGRAM_BOT_TOKEN` | везде | — | токен от @BotFather |
+| `ADMIN_IDS` | везде | пусто (открыт всем) | Telegram ID админов через запятую (@userinfobot); сюда же шлются уведомления |
+| `WEBHOOK_SECRET` | бот на serverless | — | секрет вебхука, генерирует `scripts/set_webhook.py` |
+| `RADIO_URL` | воркер | Radio Paradise AAC 320 | любой http(s) аудиопоток |
+| `VIDEO_MODE` | воркер | `black` | `black` / `image` / `none` |
+| `VIDEO_SIZE`, `VIDEO_FPS`, `VIDEO_BITRATE` | воркер | `640x360`, `10`, `80k` | параметры чёрной дорожки |
+| `VIDEO_IMAGE` | воркер (для `image`) | — | путь к картинке |
+| `SEED_TARGETS` | воркер | пусто | `имя=rtmp-строка;имя2=…` — цели создаются при первом запуске |
+| `AUTO_START` | воркер | `1` | стартовать включённые цели при запуске воркера |
+| `DATA_DIR` | воркер | `data` | каталог для `targets.json` и логов |
+| `FFMPEG_BIN` | воркер | `ffmpeg` | путь к бинарнику |
+| `RESTART_BACKOFF_MAX` | воркер | `60` | потолок паузы между автоперезапусками, сек |
+| `CONTROL_HOST`, `CONTROL_PORT` | воркер | `0.0.0.0`, `8080` | адрес control API |
+| `CONTROL_TOKEN` | обе части | — | секрет API; **обязателен**, если порт открыт наружу |
+| `CONTROL_URL` | бот на serverless | — | адрес воркера, например `http://111.22.33.44:8080` |
+
+## Команды бота
+
+| Команда | Что делает |
+|---|---|
+| `/start`, `/help` | приветствие + главные кнопки |
+| `/play` | запустить всё; или одну цель: `/play tg-main` |
+| `/stop` | остановить всё или одну цель |
+| `/status` | источник, состояние целей, аптайм, рестарты, последняя ошибка |
+| `/targets` | список целей с кнопками ▶️/⏹️ по каждой |
+| `/add имя rtmps://…` | добавить цель или **сменить ей ключ** — живой стрим перезапустится |
+| `/remove имя` | удалить цель |
+| `/source …` | сменить радио: пресеты `paradise`, `paradise-128`, `paradise-flac` или прямой URL |
+
+Кнопки: «Запустить всё / Остановить всё / Статус / Цели» — те же действия одним нажатием.
+
+## Цели стрима
+
+### Telegram (ваши эфиры)
+
+1. В группе/канале: «Включить видеочат» → «Начать трансляцию» → «Транслировать по RTMP».
+2. Telegram выдаст строку вида `rtmps://dc4-1.rtmp.t.me/s/<id_чата>:<ключ>` — это и есть цель.
+3. Добавьте её ботом: `/add tg-main rtmps://…`, затем `/play tg-main` — или через
+   `SEED_TARGETS` + `AUTO_START=1`, тогда стрим пойдёт сам при старте воркера.
+
+Нюансы (проверены на практике):
+
+- **Один ключ — один источник.** Не запускайте параллельно OBS/FFmpeg/бота на тот же ключ.
+- **Новый эфир = новый ключ.** Перезапустили трансляцию — обновите: `/add tg-main <новая строка>`.
+- **Только `rtmps://`** — с обычным `rtmp://` Telegram не примет соединение.
+- Дайте источнику подключиться, прежде чем анонсировать эфир зрителям.
+
+### VK
+
+VK Видео → «Начать трансляцию»: VK показывает RTMP-адрес и ключ. Чаще всего итоговый URL —
+`<адрес>/<ключ>`; точную подсказку VK даёт на странице трансляции. Добавляется так же:
+`/add vk-live rtmp://…`. Для VK оставляйте `VIDEO_MODE=black|image` — VK ждёт видеодорожку.
+
+### YouTube, Twitch и любые другие
+
+Любой rtmp(s) URL добавляется как цель. Для платформ, которым нужно видео (YouTube, Twitch),
+используйте режим `black`/`image`; режим `none` (только звук) подходит для Telegram.
+
+## Деплой бота (webhook)
+
+### Vercel
+
+```bash
+npm i -g vercel
+vercel                    # привяжет проект; api/index.py подхватится автоматически
+vercel env add TELEGRAM_BOT_TOKEN
+vercel env add ADMIN_IDS
+vercel env add CONTROL_URL        # например http://111.22.33.44:8080
+vercel env add CONTROL_TOKEN      # тот же, что у воркера
+vercel env add WEBHOOK_SECRET     # из вывода set_webhook.py
+vercel --prod
+python scripts/set_webhook.py https://<ваш-проект>.vercel.app
+```
+
+`vercel.json` направляет `POST /webhook` в функцию `api/index.py` (FastAPI/ASGI);
+`GET /` открывает простую страницу-заглушку из `public/`.
+
+### Netlify
+
+```bash
+npm i -g netlify-cli
+netlify deploy --prod
+# переменные — в панели: Site settings → Environment variables (те же пять, что для Vercel)
+python scripts/set_webhook.py https://<ваш-сайт>.netlify.app
+```
+
+Функция — `netlify/functions/telegram.py`, `/webhook` проксируется в неё редиректом из
+`netlify.toml`. Поддержка Python у Netlify — из коробки, но моложе, чем у Vercel:
+если сборка Netlify споткнётся, используйте Vercel (проверен полным тестом) или локальный режим.
+
+## Деплой воркера (стримера)
+
+### Docker на VPS (рекомендуется)
+
+```bash
+# на сервере: git clone …, cd tg-radio-streamer, cp .env.example .env, заполнить
+docker compose up -d --build
+```
+
+`restart: unless-stopped` + watchdog держат стрим 24/7; `./data` переживает пересоздание
+контейнера. Проверка: `curl http://127.0.0.1:8080/status -H "X-Control-Token: <токен>"`.
+
+Не забудьте открыть порт `8080` только так, как вам нужно: если бот на Vercel/Netlify —
+порт должен быть виден извне; защитите его `CONTROL_TOKEN`, а лучше — reverse-proxy с HTTPS
+(Caddy/Nginx) или Cloudflare Tunnel.
+
+### VPS без Docker (systemd)
+
+```bash
+sudo apt update && sudo apt install -y python3-venv ffmpeg
+sudo useradd -r -m radio
+sudo -u radio git clone <репозиторий> /opt/tg-radio-streamer
+cd /opt/tg-radio-streamer && sudo -u radio python3 -m venv .venv
+sudo -u radio .venv/bin/pip install -r requirements.txt
+sudo -u radio cp .env.example .env   # заполнить
+sudo cp deploy/systemd/tg-radio-streamer.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now tg-radio-streamer
+journalctl -u tg-radio-streamer -f
+```
+
+### Домашний ПК
+
+- **Полный вариант**: `python run_local.py` — бот сам дотягивается до Telegram, белый IP
+  не нужен; стрим идёт, пока ПК включён. Хотите автозапуск — оберните в NSSM (Windows) или
+  systemd user-юнит (Linux).
+- **Без бота, один эфир**: `deploy/windows/radio.ps1` — тот же watchdog, что в вашем
+  исправленном PowerShell-скрипте (https + чёрная дорожка + переподключение).
+
+### Fly.io / Railway
+
+```bash
+fly launch        # подхватит Dockerfile; deploy/fly.toml уже настроен на 24/7
+fly secrets set TELEGRAM_BOT_TOKEN=… ADMIN_IDS=… SEED_TARGETS=… CONTROL_TOKEN=…
+fly deploy
+# CONTROL_URL для бота: https://<app>.fly.dev
+```
+
+На Railway — просто создайте сервис из репозитория: Dockerfile будет распознан,
+переменные задаются в панели, домен Railway укажите как `CONTROL_URL`.
+
+### Совсем без бота (чистый FFmpeg, ваш «вариант 2»)
+
+Если бота не нужно вовсе — воркер справится сам: `SEED_TARGETS` + `AUTO_START=1`
+в `.env`, затем `docker compose up -d` (или systemd). Минус — смена ключа требует правки
+`.env` и перезапуска, а у бота это одна команда `/add` на лету.
+
+## Уведомления
+
+Если у воркера заданы `TELEGRAM_BOT_TOKEN` + `ADMIN_IDS`, он шлёт администраторам напрямую:
+
+- 🔴 «цель упала (код …), перезапускаю» — при падении процесса;
+- 🟢 «поток стабилен после сбоя» — если через 60 с после рестарта всё хорошо;
+- 🔁 «ключ цели обновлён, стрим перезапущен» — при ротации через `/add`.
+
+Спам исключён: не чаще одного уведомления на событие за 10 минут.
+
+## Частые вопросы
+
+- **Почему ffmpeg, а не готовый бот-стример?** Вы сами выбрали вариант «свой стример»: он
+  не ограничен чужими лимитами, тянет любой RTMP и любой источник, управляется из кода.
+- **Звук теряет качество?** Нет: AAC-поток копируется (`-c:a copy`), 320 kbps остаются
+  320 kbps. Исключение — FLAC-источник: FLV-контейнер не поддерживает FLAC, поэтому
+  стример перекодирует его в AAC 256k автоматически.
+- **Зачем чёрная дорожка?** Telegram стабильнее держит соединение, когда в потоке есть
+  видео (тот же приём, что в вашем исправленном radio.ps1). Отключается `VIDEO_MODE=none`.
+- **Оба эфира одновременно?** Да: на каждую цель — свой процесс ffmpeg и свой ключ.
+- **Бот на serverless не отвечает?** Проверьте, что `CONTROL_URL` доступен оттуда, откуда
+  работает бот, и что `WEBHOOK_SECRET` совпадает с тем, что выдал `set_webhook.py`.
+
+## Тесты
+
+```bash
+pip install -r requirements.txt pytest
+pytest -q
+```
+
+Тесты не требуют Telegram, ffmpeg и сети: проверяют сборку аргументов FFmpeg,
+маскирование RTMP-ключей, хранилище целей, логику watchdog (сохранение счётчика
+рестартов и флага сбоя между перезапусками, рост паузы при неудачном запуске,
+поведение `AUTO_START=0`), экранирование HTML в статусе бота.
+
+## Структура проекта
+
+```
+tg-radio-streamer/
+├── run_local.py              # локальный режим: бот (polling) + стример в одном процессе
+├── api/index.py              # Vercel: webhook (FastAPI/ASGI)
+├── netlify/functions/telegram.py   # Netlify: webhook (Python function)
+├── bot/
+│   ├── config.py             # переменные окружения бота
+│   ├── controller.py         # LocalController / RemoteController (HTTP к воркеру)
+│   └── handlers.py           # команды, кнопки, формат статуса
+├── streamer/
+│   ├── config.py             # переменные окружения воркера
+│   ├── targets.py            # targets.json (цели, переживает перезапуски)
+│   ├── ffmpeg.py             # сборка аргументов ffmpeg
+│   ├── notify.py             # уведомления админам через Bot API
+│   └── worker.py             # процессы + watchdog + control API (python -m streamer.worker)
+├── tests/                    # тесты (pytest): ffmpeg-аргументы, watchdog, бот
+├── scripts/set_webhook.py    # установка вебхука + меню команд
+├── deploy/
+│   ├── systemd/tg-radio-streamer.service
+│   ├── windows/radio.ps1     # watchdog без бота (один эфир)
+│   └── fly.toml
+├── public/index.html         # страница-заглушка
+├── Dockerfile, docker-compose.yml, vercel.json, netlify.toml
+├── requirements.txt, .env.example, .gitignore, .dockerignore
+└── README.md
+```

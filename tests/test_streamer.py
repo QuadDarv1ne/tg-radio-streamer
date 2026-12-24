@@ -1,0 +1,240 @@
+"""Тесты FFmpeg-воркера: аргументы, маскирование, хранилище целей, watchdog."""
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+import streamer.worker as worker_mod
+from streamer.config import WorkerConfig
+from streamer.ffmpeg import build_args, needs_audio_transcode
+from streamer.targets import TargetStore, parse_seed
+from streamer.worker import FFmpegProcess, StreamerWorker, mask_url
+
+
+# ---------- ffmpeg: аргументы ----------
+
+
+def test_build_args_audio_copy() -> None:
+    args = build_args(source_url="https://stream.radioparadise.com/aac-320", target_url="rtmps://x/y:KEY")
+    assert args[:3] == ["-hide_banner", "-loglevel", "warning"]
+    assert args[args.index("-c:a") + 1] == "copy"
+    assert args[-2:] == ["flv", "rtmps://x/y:KEY"]
+    # чёрная дорожка + радио
+    assert "1:v" in args and "0:a" in args
+
+
+def test_build_args_flac_transcodes_to_aac() -> None:
+    args = build_args(source_url="https://stream.radioparadise.com/flac", target_url="rtmps://x/y:KEY")
+    assert args[args.index("-c:a") + 1] == "aac"
+
+
+def test_build_args_video_none() -> None:
+    args = build_args(source_url="https://x/aac", target_url="rtmp://x", video_mode="none")
+    assert "1:v" not in args
+    assert args[args.index("-map") + 1] == "0:a"
+
+
+def test_build_args_image_mode(tmp_path) -> None:
+    img = tmp_path / "cover.jpg"
+    img.write_bytes(b"x")
+    args = build_args(
+        source_url="https://x/aac",
+        target_url="rtmp://x",
+        video_mode="image",
+        video_image=str(img),
+    )
+    assert "-loop" in args and "1:v" in args and "0:a" in args
+
+
+def test_needs_audio_transcode() -> None:
+    assert needs_audio_transcode("https://stream.radioparadise.com/flac")
+    assert needs_audio_transcode("https://x/y.flac")
+    assert needs_audio_transcode("https://x/flac?token=1")
+    assert not needs_audio_transcode("https://x/aac-320")
+    assert not needs_audio_transcode("https://x/stream")
+
+
+# ---------- маскирование ключа ----------
+
+
+def test_mask_url_telegram() -> None:
+    assert mask_url("rtmps://dc4-1.rtmp.t.me/s/2420223303:KEY") == "rtmps://dc4-1.rtmp.t.me/s/2420223303:***"
+
+
+def test_mask_url_generic() -> None:
+    assert mask_url("rtmp://push.host/live/KEY") == "rtmp://push.host/live/***"
+
+
+# ---------- хранилище целей ----------
+
+
+def test_parse_seed() -> None:
+    assert parse_seed("tg=rtmps://a:1;vk=rtmp://b") == [("tg", "rtmps://a:1"), ("vk", "rtmp://b")]
+    assert parse_seed("") == []
+    assert parse_seed("=rtmps://a") == []
+    assert parse_seed("no-equals") == []
+
+
+def test_target_store_roundtrip(tmp_path) -> None:
+    path = str(tmp_path / "targets.json")
+    store = TargetStore(path)
+    store.upsert("tg", "rtmps://x/y:KEY")
+    store.set_enabled("tg", False)
+    reloaded = TargetStore(path)
+    target = reloaded.get("tg")
+    assert target is not None and target.url == "rtmps://x/y:KEY" and target.enabled is False
+    assert reloaded.remove("tg") is True
+    assert reloaded.get("tg") is None
+
+
+def test_target_store_corrupt_raises(tmp_path) -> None:
+    path = tmp_path / "targets.json"
+    path.write_text("[1, 2, 3]", encoding="utf-8")
+    with pytest.raises(RuntimeError):
+        TargetStore(str(path))
+
+
+# ---------- watchdog и счётчики ----------
+
+
+class FakeProc:
+    """Заглушка FFmpegProcess: не запускает реальный ffmpeg."""
+
+    def __init__(self, name: str, args: list[str], log_path: str) -> None:
+        self.name = name
+        self.args = args
+        self.log_path = log_path
+        self.proc = None
+        self.started_at = None
+        self.restarts = 0
+        self.stop_requested = False
+        self.crashed = False
+        self.running = True
+        self._uptime = 0
+
+    async def spawn(self) -> None:
+        self.running = True
+
+    @property
+    def last_error(self) -> str:
+        return ""
+
+    def is_running(self) -> bool:
+        return self.running
+
+    @property
+    def returncode(self) -> int | None:
+        return None if self.running else 1
+
+    def uptime(self) -> int:
+        return self._uptime
+
+    async def stop(self, timeout: float = 8.0) -> None:
+        self.stop_requested = True
+        self.running = False
+
+    def cleanup(self) -> None:
+        pass
+
+
+def _make_worker(tmp_path, **kwargs) -> StreamerWorker:
+    cfg = WorkerConfig(data_dir=str(tmp_path), video_mode="black", **kwargs)
+    return StreamerWorker(cfg)
+
+
+def test_seed_with_auto_start_off_creates_disabled(tmp_path, monkeypatch) -> None:
+    """AUTO_START=0 не должен приводить к автозапуску: цель создаётся выключенной."""
+    monkeypatch.setattr(worker_mod, "FFmpegProcess", FakeProc)
+    worker = _make_worker(tmp_path, seed_targets="tg=rtmps://x/y:KEY", auto_start=False)
+    asyncio.run(worker.autostart())
+    assert worker.store.get("tg").enabled is False
+    assert "tg" not in worker.processes
+
+
+def test_seed_with_auto_start_on_starts_target(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(worker_mod, "FFmpegProcess", FakeProc)
+    worker = _make_worker(tmp_path, seed_targets="tg=rtmps://x/y:KEY", auto_start=True)
+    asyncio.run(worker.autostart())
+    assert worker.store.get("tg").enabled is True
+    assert worker.processes["tg"].is_running()
+
+
+def test_watchdog_preserves_restart_counters(tmp_path, monkeypatch) -> None:
+    """Счётчик рестартов и флаг сбоя наследуются новым процессом,
+    а «поток стабилен» срабатывает через 60 с после успешного рестарта."""
+    monkeypatch.setattr(worker_mod, "FFmpegProcess", FakeProc)
+    worker = _make_worker(tmp_path, seed_targets="tg=rtmps://x/y:KEY", auto_start=False)
+    asyncio.run(worker.autostart())
+    asyncio.run(worker.start("tg"))
+
+    first = worker.processes["tg"]
+    first.running = False  # имитация падения
+    asyncio.run(worker._watchdog_tick())
+
+    second = worker.processes["tg"]
+    assert second is not first
+    assert second.restarts == 1
+    assert second.crashed is True
+
+    second._uptime = 61
+    asyncio.run(worker._watchdog_tick())
+    assert second.crashed is False
+
+
+def test_watchdog_backoff_grows_on_failed_spawn(tmp_path, monkeypatch) -> None:
+    """Если цель не запускается (например, нет ffmpeg), watchdog растит паузу
+    и не долбит попытки каждый тик."""
+    monkeypatch.setattr(worker_mod, "FFmpegProcess", FakeProc)
+    worker = _make_worker(tmp_path, seed_targets="", auto_start=False)
+    worker.store.upsert("tg", "rtmps://x/y:KEY", enabled=True)
+
+    spawn_calls = 0
+
+    async def _fail_spawn(target):
+        nonlocal spawn_calls
+        spawn_calls += 1
+        raise ValueError("ffmpeg не найден")
+
+    monkeypatch.setattr(worker, "_spawn", _fail_spawn)
+    asyncio.run(worker._watchdog_tick())
+    assert spawn_calls == 1
+    assert worker._backoff.get("tg", 0) == 5.0
+    # следующий тик: пауза ещё не прошла — повторного спавна нет
+    asyncio.run(worker._watchdog_tick())
+    assert spawn_calls == 1
+
+
+# ---------- LocalController ----------
+
+
+def test_local_controller_wraps_value_error() -> None:
+    from bot.controller import ControllerError, LocalController
+
+    class _Worker:
+        async def start(self, name=None):
+            raise ValueError("Цель «x» не найдена")
+
+    async def _run() -> None:
+        with pytest.raises(ControllerError):
+            await LocalController(_Worker()).start("x")
+
+    asyncio.run(_run())
+
+
+# ---------- FFmpegProcess: лог-файл не течёт при ошибке spawn ----------
+
+
+def test_spawn_closes_log_handle_on_failure(tmp_path, monkeypatch) -> None:
+    async def _boom(*args, **kwargs):
+        raise FileNotFoundError("ffmpeg нет")
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", _boom)
+    proc = FFmpegProcess("tg", ["ffmpeg"], str(tmp_path / "logs" / "tg.log"))
+
+    async def _run() -> None:
+        with pytest.raises(FileNotFoundError):
+            await proc.spawn()
+
+    asyncio.run(_run())
+    assert proc._log_fh is None

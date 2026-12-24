@@ -1,0 +1,75 @@
+"""Конфигурация стримера-воркера.
+
+Все параметры читаются из переменных окружения (удобно задавать через .env,
+см. .env.example). Используется воркером (Docker/systemd/Fly.io)
+и локальным режимом run_local.py.
+"""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+
+try:  # python-dotenv опционален: на serverless-платформах переменные задаются в панели
+    from dotenv import load_dotenv
+
+    load_dotenv()
+except ImportError:  # pragma: no cover
+    pass
+
+
+def split_ids(raw: str) -> set[int]:
+    """'123, 456' -> {123, 456}"""
+    result: set[int] = set()
+    for part in (raw or "").replace(" ", "").split(","):
+        if not part:
+            continue
+        try:
+            result.add(int(part))
+        except ValueError:
+            continue
+    return result
+
+
+@dataclass
+class WorkerConfig:
+    """Настройки FFmpeg-стримера и его control API."""
+
+    # Источник радио (Radio Paradise AAC 320 по умолчанию).
+    radio_url: str = field(default_factory=lambda: os.getenv("RADIO_URL", "https://stream.radioparadise.com/aac-320"))
+
+    # Видеодорожка: black — чёрный кадр (Telegram стабильнее держит соединение),
+    # image — статичная картинка (VIDEO_IMAGE), none — только звук.
+    video_mode: str = field(default_factory=lambda: os.getenv("VIDEO_MODE", "black"))
+    video_image: str = field(default_factory=lambda: os.getenv("VIDEO_IMAGE", ""))
+    video_size: str = field(default_factory=lambda: os.getenv("VIDEO_SIZE", "640x360"))
+    video_fps: str = field(default_factory=lambda: os.getenv("VIDEO_FPS", "10"))
+    video_bitrate: str = field(default_factory=lambda: os.getenv("VIDEO_BITRATE", "80k"))
+
+    ffmpeg_bin: str = field(default_factory=lambda: os.getenv("FFMPEG_BIN", "ffmpeg"))
+
+    # Каталог для targets.json: переживает перезапуски, в Docker монтируется volume.
+    data_dir: str = field(default_factory=lambda: os.getenv("DATA_DIR", "data"))
+    auto_start: bool = field(
+        default_factory=lambda: os.getenv("AUTO_START", "1").lower() in ("1", "true", "yes", "on")
+    )
+
+    # Первичное наполнение целей: "имя1=rtmps://...;имя2=rtmp://..."
+    seed_targets: str = field(default_factory=lambda: os.getenv("SEED_TARGETS", ""))
+
+    # Control API — по нему бот (на Vercel/Netlify) управляет воркером.
+    control_host: str = field(default_factory=lambda: os.getenv("CONTROL_HOST", "0.0.0.0"))
+    control_port: int = field(default_factory=lambda: int(os.getenv("CONTROL_PORT", "8080")))
+    control_token: str = field(default_factory=lambda: os.getenv("CONTROL_TOKEN", ""))
+
+    # Для уведомлений о падениях стрима (шлются напрямую через Bot API).
+    bot_token: str = field(default_factory=lambda: os.getenv("TELEGRAM_BOT_TOKEN", ""))
+    admin_ids: set[int] = field(default_factory=lambda: split_ids(os.getenv("ADMIN_IDS", "")))
+
+    # Потолок паузы между автоперезапусками упавшего стрима, секунды.
+    restart_backoff_max: int = field(default_factory=lambda: int(os.getenv("RESTART_BACKOFF_MAX", "60")))
+
+    def validate(self) -> None:
+        if self.video_mode not in ("black", "image", "none"):
+            raise ValueError("VIDEO_MODE должен быть black, image или none")
+        if self.video_mode == "image" and not self.video_image:
+            raise ValueError("VIDEO_MODE=image требует задать VIDEO_IMAGE (путь к картинке)")

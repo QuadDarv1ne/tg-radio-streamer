@@ -1,0 +1,140 @@
+"""Контроллер стримера: локальный (тот же процесс) или удалённый (HTTP API воркера).
+
+Хендлеры бота не знают, где живёт воркер: в run_local.py им передаётся
+LocalController (прямые вызовы), на Vercel/Netlify — RemoteController (HTTP).
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from abc import ABC, abstractmethod
+from typing import Any
+
+import aiohttp
+
+log = logging.getLogger(__name__)
+
+
+class ControllerError(Exception):
+    """Ошибка управления стримером; текст показывается пользователю бота."""
+
+
+class Controller(ABC):
+    """Единый интерфейс, которым пользуются хендлеры бота."""
+
+    @abstractmethod
+    async def status(self) -> dict[str, Any]: ...
+
+    @abstractmethod
+    async def start(self, name: str | None = None) -> dict[str, Any]: ...
+
+    @abstractmethod
+    async def stop(self, name: str | None = None) -> dict[str, Any]: ...
+
+    @abstractmethod
+    async def toggle(self, name: str) -> dict[str, Any]: ...
+
+    @abstractmethod
+    async def add_target(self, name: str, url: str) -> dict[str, Any]: ...
+
+    @abstractmethod
+    async def remove_target(self, name: str) -> dict[str, Any]: ...
+
+    @abstractmethod
+    async def set_source(self, url: str) -> dict[str, Any]: ...
+
+
+class LocalController(Controller):
+    """Бот и стример в одном процессе (run_local.py) — прямые вызовы воркера."""
+
+    def __init__(self, worker) -> None:
+        self._worker = worker
+
+    async def _call(self, method, *args):
+        try:
+            return await method(*args)
+        except ValueError as exc:
+            raise ControllerError(str(exc)) from exc
+
+    async def status(self) -> dict[str, Any]:
+        return self._worker.status()  # метод воркера синхронный — await не нужен
+
+    async def start(self, name: str | None = None) -> dict[str, Any]:
+        return await self._call(self._worker.start, name)
+
+    async def stop(self, name: str | None = None) -> dict[str, Any]:
+        return await self._call(self._worker.stop, name)
+
+    async def toggle(self, name: str) -> dict[str, Any]:
+        return await self._call(self._worker.toggle, name)
+
+    async def add_target(self, name: str, url: str) -> dict[str, Any]:
+        return await self._call(self._worker.add_target, name, url)
+
+    async def remove_target(self, name: str) -> dict[str, Any]:
+        return await self._call(self._worker.remove_target, name)
+
+    async def set_source(self, url: str) -> dict[str, Any]:
+        return await self._call(self._worker.set_source, url)
+
+
+class RemoteController(Controller):
+    """Бот на Vercel/Netlify управляет воркером через его control API."""
+
+    def __init__(self, base_url: str, token: str = "", timeout: float = 10.0) -> None:
+        self._base = base_url.rstrip("/")
+        self._headers = {"X-Control-Token": token} if token else {}
+        self._timeout = aiohttp.ClientTimeout(total=timeout)
+
+    async def _request(self, method: str, path: str, body: dict | None = None) -> dict[str, Any]:
+        url = self._base + path
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.request(
+                    method, url, json=body, headers=self._headers, timeout=self._timeout
+                ) as resp:
+                    text = await resp.text()
+                    if resp.status == 200:
+                        if not text:
+                            return {}
+                        try:
+                            return json.loads(text)
+                        except ValueError as exc:
+                            raise ControllerError(
+                                f"воркер вернул некорректный ответ: {text[:200]}"
+                            ) from exc
+                    try:
+                        detail = json.loads(text).get("detail", text)
+                    except ValueError:
+                        detail = text
+                    raise ControllerError(f"воркер ответил {resp.status}: {str(detail)[:200]}")
+        except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+            raise ControllerError(f"воркер недоступен ({url}): {exc.__class__.__name__}") from exc
+
+    async def status(self) -> dict[str, Any]:
+        return await self._request("GET", "/status")
+
+    async def start(self, name: str | None = None) -> dict[str, Any]:
+        return await self._request("POST", "/start", {"name": name})
+
+    async def stop(self, name: str | None = None) -> dict[str, Any]:
+        return await self._request("POST", "/stop", {"name": name})
+
+    async def toggle(self, name: str) -> dict[str, Any]:
+        return await self._request("POST", "/toggle", {"name": name})
+
+    async def add_target(self, name: str, url: str) -> dict[str, Any]:
+        return await self._request("POST", "/targets", {"name": name, "url": url})
+
+    async def remove_target(self, name: str) -> dict[str, Any]:
+        return await self._request("DELETE", f"/targets/{name}")
+
+    async def set_source(self, url: str) -> dict[str, Any]:
+        return await self._request("PUT", "/source", {"url": url})
+
+
+def make_controller(cfg) -> Controller:
+    """Для webhook-режима (Vercel/Netlify): только удалённое управление воркером."""
+    cfg.validate()
+    return RemoteController(cfg.control_url, cfg.control_token)

@@ -1,0 +1,24 @@
+# Запуск стримера-воркера 24/7:
+#     docker compose up -d --build
+# Управление — ботом (webhook на Vercel/Netlify) или напрямую через API
+# (пример: curl -H "X-Control-Token: ..." http://127.0.0.1:8080/status).
+#
+# Совсем без бота: закомментируйте ports и управляйте только через
+# SEED_TARGETS + AUTO_START=1 в .env — стрим пойдёт сам при старте контейнера.
+services:
+  radio:
+    build: .
+    container_name: tg-radio-streamer
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "8080:8080"          # control API; обязательно задайте CONTROL_TOKEN в .env
+    volumes:
+      - ./data:/app/data     # targets.json переживает пересоздание контейнера
+    stop_grace_period: 15s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/health', timeout=5)"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 15s

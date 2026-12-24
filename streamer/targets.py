@@ -1,0 +1,87 @@
+"""Хранилище целей стрима (targets.json) — переживает перезапуски воркера."""
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass
+
+
+@dataclass
+class Target:
+    name: str
+    url: str
+    enabled: bool = True
+
+
+def parse_seed(raw: str) -> list[tuple[str, str]]:
+    """'tg-main=rtmps://...;vk=rtmp://...' -> [('tg-main', 'rtmps://...'), ...]"""
+    pairs: list[tuple[str, str]] = []
+    for chunk in (raw or "").split(";"):
+        if "=" in chunk:
+            name, url = chunk.split("=", 1)
+            name, url = name.strip(), url.strip()
+            if name and url:
+                pairs.append((name, url))
+    return pairs
+
+
+class TargetStore:
+    """JSON-файл вида {имя: {url, enabled}}. Пишется атомарно (tmp + replace)."""
+
+    def __init__(self, path: str) -> None:
+        self.path = path
+        self._targets: dict[str, Target] = {}
+        self._load()
+
+    def _load(self) -> None:
+        if not os.path.exists(self.path):
+            return
+        try:
+            with open(self.path, "r", encoding="utf-8") as fh:
+                raw = json.load(fh)
+            if not isinstance(raw, dict):
+                raise ValueError("ожидался JSON-объект {имя: {...}}")
+            self._targets = {name: Target(name=name, **value) for name, value in raw.items()}
+        except (json.JSONDecodeError, TypeError, ValueError, AttributeError) as exc:
+            raise RuntimeError(f"Не удалось прочитать {self.path}: {exc}") from exc
+
+    def save(self) -> None:
+        directory = os.path.dirname(self.path)
+        if directory:
+            os.makedirs(directory, exist_ok=True)
+        tmp = self.path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(
+                {t.name: {"url": t.url, "enabled": t.enabled} for t in self._targets.values()},
+                fh,
+                ensure_ascii=False,
+                indent=2,
+            )
+        os.replace(tmp, self.path)
+
+    def all(self) -> list[Target]:
+        return list(self._targets.values())
+
+    def get(self, name: str) -> Target | None:
+        return self._targets.get(name)
+
+    def upsert(self, name: str, url: str, enabled: bool = True) -> Target:
+        target = Target(name=name, url=url, enabled=enabled)
+        self._targets[name] = target
+        self.save()
+        return target
+
+    def set_enabled(self, name: str, enabled: bool) -> Target | None:
+        target = self._targets.get(name)
+        if target is None:
+            return None
+        target.enabled = enabled
+        self.save()
+        return target
+
+    def remove(self, name: str) -> bool:
+        if name in self._targets:
+            del self._targets[name]
+            self.save()
+            return True
+        return False

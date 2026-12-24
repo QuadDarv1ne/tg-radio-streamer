@@ -1,0 +1,19 @@
+# Fly.io:  fly launch (подхватит Dockerfile) или fly deploy.
+# Замените app на своё имя. Воркер должен работать 24/7, поэтому
+# автоостановка машин выключена и минимум одна машина всегда поднята.
+app = "tg-radio-streamer"
+primary_region = "ams"
+
+[build]
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = false
+  auto_start_machines = false
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    interval = "60s"
+    timeout = "5s"
+    path = "/health"

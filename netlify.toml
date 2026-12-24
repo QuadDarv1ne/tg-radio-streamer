@@ -1,0 +1,17 @@
+# Netlify: статика из public/ + Python-функция webhook из netlify/functions/.
+# Telegram стучится на /webhook, редирект ниже проксирует запрос в функцию.
+
+[build]
+  publish = "public"
+
+[functions]
+  directory = "netlify/functions"
+  python_version = "3.12"
+  # чтобы функция видела локальные пакеты bot/ и streamer/
+  included_files = ["bot/**", "streamer/**"]
+
+[[redirects]]
+  from = "/webhook"
+  to = "/.netlify/functions/telegram"
+  status = 200
+  force = true

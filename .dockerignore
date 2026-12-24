@@ -1,0 +1,18 @@
+# Docker не должен тащить в образ лишнее
+.git
+.gitignore
+.venv
+.env
+data
+__pycache__
+*.pyc
+.vercel
+.netlify
+node_modules
+netlify
+public
+deploy
+scripts
+api
+run_local.py
+README.md
