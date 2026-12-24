@@ -200,15 +200,31 @@ journalctl -u tg-radio-streamer -f
 
 ### Fly.io / Railway
 
+Обе платформы умеют наш `Dockerfile`, но **требуют привязанную карту**: у Fly.io
+триал заканчивается и без карты `fly apps list` отвечает
+«trial has ended, please add a credit card» — деплой до этого не дойдёт.
+
+**Fly.io** (`deploy/fly.toml` уже настроен на 24/7, том и лимиты VM):
+
 ```bash
-fly launch        # подхватит Dockerfile; deploy/fly.toml уже настроен на 24/7
-fly secrets set TELEGRAM_BOT_TOKEN=… ADMIN_IDS=… SEED_TARGETS=… CONTROL_TOKEN=…
+fly auth login
+fly volumes create radio_data --size 1 --region ams   # targets.json переживёт перезапуск
+fly launch --config deploy/fly.toml --no-deploy       # создаст приложение
+fly secrets set TELEGRAM_BOT_TOKEN=… ADMIN_IDS=… CONTROL_TOKEN=… \
+  SEED_TARGETS='hizhina=rtmps://…;zametki=rtmps://…' AUTO_START=1
 fly deploy
 # CONTROL_URL для бота: https://<app>.fly.dev
 ```
 
-На Railway — просто создайте сервис из репозитория: Dockerfile будет распознан,
-переменные задаются в панели, домен Railway укажите как `CONTROL_URL`.
+Том обязателен: без него `data/` (цели и выбранный `/source`) стирается при каждом
+рестарте машины. `CONTROL_TOKEN` задайте обязательно — control API доступен извне
+(`force_https`), без токена любой сможет гонять ваш стрим.
+
+**Railway** (`deploy/railway.toml`): создайте сервис из репозитория — корневой
+`Dockerfile` подхватится, конфиг задаёт `restartPolicyType = "ALWAYS"`. Переменные —
+в панели (Variables), домен (Settings → Networking) укажите как `CONTROL_URL`.
+На Railway файловая система эфемерна: создайте Volume и смонтируйте в `/app/data`,
+иначе цели теряются при каждом деплое.
 
 ### Совсем без бота (чистый FFmpeg, ваш «вариант 2»)
 

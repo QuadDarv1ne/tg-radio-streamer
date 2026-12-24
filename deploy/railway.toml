@@ -1,0 +1,25 @@
+# Railway: сервис создаётся из репозитория, корневой Dockerfile
+# распознаётся автоматически. Этот файл задаёт то, чего Railway не угадает.
+#
+# Если кладёте конфиг в корень — назовите его railway.toml там же.
+# В панели проекта укажите Root Directory (корень репозитория).
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"
+
+[deploy]
+# Воркер должен жить вечно: перезапуск при любом падении, без healthcheck-гейта.
+restartPolicyType = "ALWAYS"
+restartPolicyMaxRetries = 10
+
+# Переменные задаются в панели (Variables) — файл в git, секретов там нет:
+#   TELEGRAM_BOT_TOKEN, ADMIN_IDS, SEED_TARGETS, CONTROL_TOKEN,
+#   AUTO_START=1, DATA_DIR=/app/data
+#
+# ⚠️ На Railway файловая система эфемерна: без Volume targets.json и
+# выбранный /source стираются при каждом деплое. Создайте Volume
+# (Service → Settings → Volume), смонтируйте в /app/data и задайте
+# DATA_DIR=/app/data.
+#
+# Домен сервиса (Settings → Networking → Generate Domain) укажите
+# как CONTROL_URL у бота на Vercel/Netlify.

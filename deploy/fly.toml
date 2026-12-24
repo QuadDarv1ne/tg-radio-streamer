@@ -6,6 +6,19 @@ primary_region = "ams"
 
 [build]
 
+# Без тома data/ (targets.json, логи ffmpeg) стирается при каждом
+# перезапуске машины: цели и выбранный источник терялись бы молча.
+[mounts]
+  source = "radio_data"
+  destination = "/app/data"
+
+[[vm]]
+  # ffmpeg кодирует видеодорожку + копирует звук; 1 shared vCPU и
+  # 512 МБ хватает на одну цель, на две — берите shared-cpu-2x/1024mb.
+  cpu_kind = "shared"
+  cpus = 1
+  memory_mb = 512
+
 [http_service]
   internal_port = 8080
   force_https = true
@@ -17,3 +30,10 @@ primary_region = "ams"
     interval = "60s"
     timeout = "5s"
     path = "/health"
+
+# Переменные задаются секретами, а не этим файлом (он в git):
+#   fly secrets set TELEGRAM_BOT_TOKEN=… ADMIN_IDS=… \
+#     SEED_TARGETS='hizhina=rtmps://…;zametki=rtmps://…' \
+#     CONTROL_TOKEN=… AUTO_START=1
+# CONTROL_TOKEN обязателен: control API открыт через force_https,
+# без токена любой сможет гонять ваш стрим.
