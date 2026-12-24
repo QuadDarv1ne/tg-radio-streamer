@@ -1,5 +1,6 @@
 # секреты и данные
 .env
+.env.local
 data/
 
 # python
