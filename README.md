@@ -157,8 +157,10 @@ python scripts/set_webhook.py https://<ваш-сайт>.netlify.app
 ```
 
 Функция — `netlify/functions/telegram.py`, `/webhook` проксируется в неё редиректом из
-`netlify.toml`. Поддержка Python у Netlify — из коробки, но моложе, чем у Vercel:
-если сборка Netlify споткнётся, используйте Vercel (проверен полным тестом) или локальный режим.
+`netlify.toml`. ВАЖНО: pre-built Python-функции Netlify исполняются в legacy-рантайме
+**Python 3.8** (aiogram 3 требует ≥3.11 — не запустится), поэтому Netlify-версия функции —
+упрощённая (stdlib-only: `/start`, `/help`, `/status`, проверка секрета и админов).
+Полный бот (aiogram) работает на Vercel; Netlify — резервный/упрощённый вариант.
 
 ## Деплой воркера (стримера)
 
