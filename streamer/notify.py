@@ -24,6 +24,9 @@ class Notifier:
         self.cooldown = cooldown
         self.enabled = bool(bot_token and admin_ids)
         self._last_sent: dict[str, float] = {}
+        # сильные ссылки на задачи: без них event loop может собрать задачу
+        # сборщиком мусора до её выполнения
+        self._tasks: set[asyncio.Task[None]] = set()
 
     def notify(self, key: str, text: str) -> None:
         """Отправить уведомление, но не чаще одного на key за cooldown."""
@@ -33,19 +36,21 @@ class Notifier:
         if now - self._last_sent.get(key, 0.0) < self.cooldown:
             return
         self._last_sent[key] = now
-        asyncio.get_running_loop().create_task(self._send(text))
+        task = asyncio.get_running_loop().create_task(self._send(text))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
 
     async def _send(self, text: str) -> None:
         url = f"https://api.telegram.org/bot{self.bot_token}/sendMessage"
-        for chat_id in self.admin_ids:
-            try:
-                async with aiohttp.ClientSession() as session:
+        # одна сессия на все чаты: админов может быть несколько
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
+            for chat_id in self.admin_ids:
+                try:
                     async with session.post(
                         url,
                         json={"chat_id": chat_id, "text": text, "parse_mode": "HTML"},
-                        timeout=aiohttp.ClientTimeout(total=10),
                     ) as resp:
                         if resp.status != 200:
                             log.warning("Уведомление в чат %s не доставлено: HTTP %s", chat_id, resp.status)
-            except Exception:  # noqa: BLE001 — уведомления не должны ронять воркер
-                log.exception("Ошибка отправки уведомления")
+                except Exception:  # noqa: BLE001 — уведомления не должны ронять воркер
+                    log.exception("Ошибка отправки уведомления в чат %s", chat_id)

@@ -19,6 +19,7 @@ from aiogram.types import (
 )
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
+from .config import split_ids
 from .controller import Controller, ControllerError
 
 log = logging.getLogger(__name__)
@@ -64,8 +65,8 @@ BOT_MENU = [
 
 
 def _admin_ids() -> set[int]:
-    raw = (os.getenv("ADMIN_IDS") or "").replace(" ", "")
-    return {int(p) for p in raw.split(",") if p}
+    # split_ids молча пропускает мусорные части — иначе AdminFilter падал бы на каждом апдейте
+    return split_ids(os.getenv("ADMIN_IDS", ""))
 
 
 class AdminFilter(BaseFilter):
@@ -225,7 +226,10 @@ async def cmd_source(message: Message, command: CommandObject, controller: Contr
         return
     url = PRESET_SOURCES.get(arg, (None, arg))[1]
     st = await controller.set_source(url)
-    await message.answer(f"📻 Источник: <code>{url}</code>\nИдущие стримы перезапущены.\n\n" + format_status(st))
+    # URL из аргумента может содержать & или < — без экранирования ломает HTML-разметку
+    await message.answer(
+        f"📻 Источник: <code>{html.escape(url)}</code>\nИдущие стримы перезапущены.\n\n" + format_status(st)
+    )
 
 
 # ---------- инлайн-кнопки ----------

@@ -134,10 +134,34 @@ class StreamerWorker:
         self.store = TargetStore(os.path.join(cfg.data_dir, "targets.json"))
         self.processes: dict[str, FFmpegProcess] = {}
         self.notifier = Notifier(cfg.bot_token, cfg.admin_ids)
-        self.source = cfg.radio_url
+        self.source = self._load_source() or cfg.radio_url
         self._started_at = time.monotonic()
         self._last_spawn: dict[str, float] = {}
         self._backoff: dict[str, float] = {}
+
+    # ---------- сохранение выбранного источника ----------
+
+    @property
+    def _source_path(self) -> str:
+        return os.path.join(self.cfg.data_dir, "source.txt")
+
+    def _load_source(self) -> str:
+        """Источник, выбранный через /source, переживает перезапуск воркера."""
+        try:
+            with open(self._source_path, "r", encoding="utf-8") as fh:
+                return fh.read().strip()
+        except OSError:
+            return ""
+
+    def _save_source(self, url: str) -> None:
+        directory = os.path.dirname(self._source_path)
+        try:
+            if directory:
+                os.makedirs(directory, exist_ok=True)
+            with open(self._source_path, "w", encoding="utf-8") as fh:
+                fh.write(url)
+        except OSError:
+            log.warning("Не удалось сохранить источник в %s", self._source_path)
 
     # ---------- управление стримами ----------
 
@@ -204,16 +228,26 @@ class StreamerWorker:
         self._last_spawn[target.name] = time.monotonic()
         self._backoff.pop(target.name, None)
 
+    def _is_running(self, name: str) -> bool:
+        proc = self.processes.get(name)
+        return bool(proc and proc.is_running() and not proc.stop_requested)
+
     async def start(self, name: str | None = None) -> dict[str, Any]:
-        """Запустить все цели или одну конкретную."""
+        """Запустить все цели или одну конкретную.
+
+        Уже идущие цели не трогаем: /play на работающем эфире не должен
+        обрывать соединение и перезапускать ffmpeg без причины.
+        """
         if name is None:
             for target in self.store.all():
                 self.store.set_enabled(target.name, True)
-                await self._spawn(target)
+                if not self._is_running(target.name):
+                    await self._spawn(target)
             return self.status()
         target = self._get_or_raise(name)
         self.store.set_enabled(name, True)
-        await self._spawn(target)
+        if not self._is_running(name):
+            await self._spawn(target)
         return self.status()
 
     async def stop(self, name: str | None = None) -> dict[str, Any]:
@@ -261,6 +295,7 @@ class StreamerWorker:
         if not HTTP_RE.match(url):
             raise ValueError("Источник должен быть http(s):// ссылкой")
         self.source = url
+        self._save_source(url)
         for target in self.store.all():  # идущие стримы перезапускаются с новым источником
             if target.enabled:
                 await self._spawn(target)
@@ -270,6 +305,7 @@ class StreamerWorker:
         targets: list[dict[str, Any]] = []
         for t in self.store.all():
             proc = self.processes.get(t.name)
+            last_error = proc.last_error if proc else ""
             targets.append(
                 {
                     "name": t.name,
@@ -278,7 +314,7 @@ class StreamerWorker:
                     "running": bool(proc and proc.is_running()),
                     "uptime": proc.uptime() if proc else 0,
                     "restarts": proc.restarts if proc else 0,
-                    "last_error": (proc.last_error[-200:] if proc and proc.last_error else ""),
+                    "last_error": last_error[-200:],
                 }
             )
         return {

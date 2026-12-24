@@ -27,7 +27,6 @@ logging.basicConfig(level=logging.INFO)
 cfg = BotConfig()
 cfg.validate()
 
-bot = Bot(cfg.bot_token, default=DefaultBotProperties(parse_mode="HTML"))
 dp = build_dispatcher(make_controller(cfg))
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -43,6 +42,12 @@ async def telegram_webhook(request: Request) -> dict:
     if cfg.webhook_secret and request.headers.get("X-Telegram-Bot-Api-Secret-Token", "") != cfg.webhook_secret:
         raise HTTPException(status_code=401, detail="неверный секрет вебхука")
     data = await request.json()
-    update = Update.model_validate(data, context={"bot": bot})
-    await dp.feed_update(bot, update)
+    # Bot создаётся на каждый вызов: aiohttp-сессия привязана к event loop,
+    # а serverless-рантайм может дать каждому вызову новый loop
+    bot = Bot(cfg.bot_token, default=DefaultBotProperties(parse_mode="HTML"))
+    try:
+        update = Update.model_validate(data, context={"bot": bot})
+        await dp.feed_update(bot, update)
+    finally:
+        await bot.session.close()
     return {"ok": True}

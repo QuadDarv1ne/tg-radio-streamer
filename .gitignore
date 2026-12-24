@@ -1,6 +1,7 @@
 # секреты и данные
 .env
 .env.local
+.deploy_env
 data/
 
 # python

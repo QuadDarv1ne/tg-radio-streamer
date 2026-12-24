@@ -50,14 +50,24 @@ class TargetStore:
         if directory:
             os.makedirs(directory, exist_ok=True)
         tmp = self.path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump(
-                {t.name: {"url": t.url, "enabled": t.enabled} for t in self._targets.values()},
-                fh,
-                ensure_ascii=False,
-                indent=2,
-            )
-        os.replace(tmp, self.path)
+        try:
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(
+                    {t.name: {"url": t.url, "enabled": t.enabled} for t in self._targets.values()},
+                    fh,
+                    ensure_ascii=False,
+                    indent=2,
+                )
+                fh.flush()
+                os.fsync(fh.fileno())  # данные на диске до замены — файл не потеряется при сбое
+            os.replace(tmp, self.path)
+        except BaseException:
+            # не оставляем мусорный .tmp, если запись не удалась
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
 
     def all(self) -> list[Target]:
         return list(self._targets.values())

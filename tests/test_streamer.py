@@ -205,6 +205,44 @@ def test_watchdog_backoff_grows_on_failed_spawn(tmp_path, monkeypatch) -> None:
     assert spawn_calls == 1
 
 
+def test_start_does_not_restart_running_target(tmp_path, monkeypatch) -> None:
+    """/play на уже идущей цели не обрывает эфир: процесс остаётся тем же."""
+    monkeypatch.setattr(worker_mod, "FFmpegProcess", FakeProc)
+    worker = _make_worker(tmp_path, seed_targets="tg=rtmps://x/y:KEY", auto_start=False)
+    asyncio.run(worker.autostart())  # создаёт цель из SEED_TARGETS (выключенной)
+    asyncio.run(worker.start("tg"))
+    first = worker.processes["tg"]
+    asyncio.run(worker.start("tg"))
+    assert worker.processes["tg"] is first
+    assert first.is_running()
+
+
+def test_source_persists_across_worker_restart(tmp_path, monkeypatch) -> None:
+    """Источник, выбранный через /source, переживает перезапуск воркера."""
+    monkeypatch.setattr(worker_mod, "FFmpegProcess", FakeProc)
+    worker = _make_worker(tmp_path, auto_start=False)
+    asyncio.run(worker.set_source("https://stream.example/aac?token=1&x=2"))
+    assert worker.source == "https://stream.example/aac?token=1&x=2"
+    restarted = _make_worker(tmp_path, auto_start=False)
+    assert restarted.source == "https://stream.example/aac?token=1&x=2"
+
+
+def test_target_store_save_failure_cleans_tmp(tmp_path, monkeypatch) -> None:
+    """При сбое записи не остаётся мусорный targets.json.tmp."""
+    import os as os_mod
+
+    path = str(tmp_path / "targets.json")
+    store = TargetStore(path)
+
+    def _boom(src, dst):
+        raise OSError("диск недоступен")
+
+    monkeypatch.setattr(os_mod, "replace", _boom)
+    with pytest.raises(OSError):
+        store.upsert("tg", "rtmps://x/y:KEY")
+    assert not (tmp_path / "targets.json.tmp").exists()
+
+
 # ---------- LocalController ----------
 
 
@@ -218,6 +256,33 @@ def test_local_controller_wraps_value_error() -> None:
     async def _run() -> None:
         with pytest.raises(ControllerError):
             await LocalController(_Worker()).start("x")
+
+    asyncio.run(_run())
+
+
+# ---------- Notifier: задачи не теряются сборщиком мусора ----------
+
+
+def test_notifier_keeps_strong_task_reference() -> None:
+    from streamer.notify import Notifier
+
+    async def _run() -> None:
+        notifier = Notifier("token", {1, 2})
+        sent: list[str] = []
+
+        async def _fake_send(text: str) -> None:
+            sent.append(text)
+
+        notifier._send = _fake_send  # type: ignore[method-assign]
+        notifier.notify("down:tg", "текст")
+        assert len(notifier._tasks) == 1
+        # повторный вызов в пределах cooldown игнорируется
+        notifier.notify("down:tg", "текст")
+        assert len(notifier._tasks) == 1
+        await asyncio.sleep(0)  # даём задаче завершиться
+        await asyncio.sleep(0)  # и отработать done-callback, убирающему её из набора
+        assert not notifier._tasks
+        assert sent == ["текст"]
 
     asyncio.run(_run())
 

@@ -38,9 +38,15 @@ async def main() -> None:
     await register_bot_menu(bot)
 
     logging.info("Бот запущен (long polling). Ctrl+C — остановка бота и стримов.")
+    watchdog_task = asyncio.create_task(worker.watchdog())
     try:
         await dp.start_polling(bot)
     finally:
+        watchdog_task.cancel()
+        try:
+            await watchdog_task
+        except asyncio.CancelledError:
+            pass
         await worker.shutdown()
         await bot.session.close()
 

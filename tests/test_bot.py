@@ -55,6 +55,42 @@ def _status() -> dict:
     }
 
 
+def test_admin_ids_ignores_garbage(monkeypatch) -> None:
+    """Мусор в ADMIN_IDS не должен ронять AdminFilter на каждом апдейте."""
+    import bot.handlers as handlers_mod
+
+    monkeypatch.setenv("ADMIN_IDS", "123, abc, 456")
+    assert handlers_mod._admin_ids() == {123, 456}
+    monkeypatch.setenv("ADMIN_IDS", "abc")
+    assert handlers_mod._admin_ids() == set()
+
+
+def test_cmd_source_escapes_url() -> None:
+    """URL с & и < не должен ломать HTML-разметку ответа бота."""
+    import asyncio
+
+    from bot.handlers import cmd_source
+
+    class _Message:
+        def __init__(self) -> None:
+            self.answers: list[str] = []
+
+        async def answer(self, text: str, **kwargs) -> None:
+            self.answers.append(text)
+
+    class _Controller:
+        async def set_source(self, url: str) -> dict:
+            return {"source": url, "video_mode": "black", "worker_uptime": 0, "targets": []}
+
+    class _Command:
+        args = "https://x/stream?a=1&b=<2>"
+
+    msg = _Message()
+    asyncio.run(cmd_source(msg, _Command(), _Controller()))
+    assert "a=1&amp;b=&lt;2&gt;" in msg.answers[0]
+    assert "a=1&b=<2>" not in msg.answers[0]
+
+
 def test_format_status_escapes_html() -> None:
     text = format_status(_status())
     # URL и ошибки из лога ffmpeg экранируются — иначе разметка ломается
