@@ -134,7 +134,45 @@ class RemoteController(Controller):
         return await self._request("PUT", "/source", {"url": url})
 
 
+class OfflineController(Controller):
+    """CONTROL_URL не задан: бот отвечает, но управлять нечем."""
+
+    MESSAGE = (
+        "Воркер-стример не подключён (не задан CONTROL_URL). "
+        "Запустите воркер и укажите его адрес в переменных окружения."
+    )
+
+    async def status(self) -> dict[str, Any]:
+        return {
+            "source": "воркер не подключён",
+            "video_mode": "none",
+            "worker_uptime": 0,
+            "targets": [],
+        }
+
+    async def start(self, name: str | None = None) -> dict[str, Any]:
+        raise ControllerError(self.MESSAGE)
+
+    async def stop(self, name: str | None = None) -> dict[str, Any]:
+        raise ControllerError(self.MESSAGE)
+
+    async def toggle(self, name: str) -> dict[str, Any]:
+        raise ControllerError(self.MESSAGE)
+
+    async def add_target(self, name: str, url: str) -> dict[str, Any]:
+        raise ControllerError(self.MESSAGE)
+
+    async def remove_target(self, name: str) -> dict[str, Any]:
+        raise ControllerError(self.MESSAGE)
+
+    async def set_source(self, url: str) -> dict[str, Any]:
+        raise ControllerError(self.MESSAGE)
+
+
 def make_controller(cfg) -> Controller:
-    """Для webhook-режима (Vercel/Netlify): только удалённое управление воркером."""
+    """Для webhook-режима (Vercel/Netlify): удалённое управление воркером."""
     cfg.validate()
+    if not cfg.control_url:
+        log.warning("CONTROL_URL не задан — бот работает без воркера (OfflineController)")
+        return OfflineController()
     return RemoteController(cfg.control_url, cfg.control_token)

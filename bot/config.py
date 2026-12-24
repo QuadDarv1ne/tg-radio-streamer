@@ -39,8 +39,5 @@ class BotConfig:
     def validate(self) -> None:
         if not self.bot_token:
             raise ValueError("TELEGRAM_BOT_TOKEN не задан (получите токен у @BotFather)")
-        if not self.control_url:
-            raise ValueError(
-                "CONTROL_URL не задан: боту в режиме webhook нужен адрес стримера-воркера "
-                "(например http://111.22.33.44:8080). Для локального режима используйте run_local.py"
-            )
+        # CONTROL_URL может быть пустым: тогда бот отвечает, но сообщает,
+        # что воркер не подключён (см. OfflineController в controller.py).
