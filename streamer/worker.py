@@ -22,7 +22,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel
 
-from .asyncio_util import install_windows_asyncio_log_filter
+from .asyncio_util import install_windows_asyncio_log_filter, install_windows_proactor_exception_handler
 from .config import WorkerConfig
 from .data_backup import backup_data_dir
 from .ffmpeg import build_args
@@ -968,6 +968,7 @@ class SourceBody(BaseModel):
 
 async def run_worker(cfg: WorkerConfig, host: str | None = None, port: int | None = None) -> None:
     """Точка входа: autostart + watchdog + HTTP API."""
+    install_windows_proactor_exception_handler(asyncio.get_running_loop())
     worker = StreamerWorker(cfg)
     await worker.autostart()
     server = uvicorn.Server(

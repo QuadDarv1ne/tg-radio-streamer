@@ -25,6 +25,7 @@ class Notifier:
         self.cooldown = cooldown
         self.enabled = bool(bot_token and admin_ids)
         self._last_sent: dict[str, float] = {}
+        self._blocked_chats: set[int] = set()
         # сильные ссылки на задачи: без них event loop может собрать задачу
         # сборщиком мусора до её выполнения
         self._tasks: set[asyncio.Task[None]] = set()
@@ -52,6 +53,8 @@ class Notifier:
         # одна сессия на все чаты: админов может быть несколько
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
             for chat_id in self.admin_ids:
+                if chat_id in self._blocked_chats:
+                    continue
                 try:
                     delivered = False
                     for body in payloads:
@@ -60,6 +63,16 @@ class Notifier:
                                 delivered = True
                                 break
                             detail = (await resp.text())[:160]
+                            if resp.status == 400 and "chat not found" in detail.lower():
+                                self._blocked_chats.add(chat_id)
+                                log.warning(
+                                    "ADMIN_IDS: chat_id=%s недоступен (chat not found). "
+                                    "Укажите свой user id (@userinfobot), напишите боту /start. "
+                                    "Дальнейшие уведомления на этот id отключены до перезапуска воркера.",
+                                    chat_id,
+                                )
+                                delivered = True
+                                break
                             log.warning(
                                 "Уведомление в чат %s: HTTP %s %s",
                                 chat_id,

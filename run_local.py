@@ -17,7 +17,7 @@ from aiogram.client.default import DefaultBotProperties
 from bot.config import BotConfig
 from bot.controller import LocalController
 from bot.handlers import build_dispatcher, register_bot_menu
-from streamer.asyncio_util import install_windows_asyncio_log_filter
+from streamer.asyncio_util import install_windows_asyncio_log_filter, install_windows_proactor_exception_handler
 from streamer.config import WorkerConfig
 from streamer.worker import StreamerWorker
 
@@ -35,6 +35,7 @@ async def main() -> None:
     if not bcfg.admin_ids:
         log.warning("ADMIN_IDS пуст — бот отвечает всем, кто напишет ему в Telegram")
 
+    install_windows_proactor_exception_handler(asyncio.get_running_loop())
     worker = StreamerWorker(WorkerConfig())
     await worker.autostart()
 

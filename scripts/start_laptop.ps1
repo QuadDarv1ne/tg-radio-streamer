@@ -50,21 +50,36 @@ if (-not (Test-WorkerUp)) {
     Write-Host "Воркер уже слушает :8080" -ForegroundColor Green
 }
 
-$watchScripts = @("*localtunnel_vercel_watch*", "*cloudflared_vercel_watch*")
+function Get-WatcherKind([string]$CommandLine) {
+    if ($CommandLine -like "*cloudflared_vercel_watch*") { return "cloudflared" }
+    if ($CommandLine -like "*localtunnel_vercel_watch*") { return "localtunnel" }
+    return "unknown"
+}
+
 $watchers = @(Get-CimInstance Win32_Process -Filter "Name='python.exe'" -ErrorAction SilentlyContinue |
     Where-Object {
         $cmd = $_.CommandLine
-        ($watchScripts | Where-Object { $cmd -like $_ }).Count -gt 0
+        $cmd -like "*localtunnel_vercel_watch*" -or $cmd -like "*cloudflared_vercel_watch*"
     })
 if ($watchers.Count -gt 0) {
+    $runningKind = Get-WatcherKind $watchers[0].CommandLine
+    $runningPid = $watchers[0].ProcessId
     if ($RestartWatcher) {
-        Write-Host "Перезапуск watcher (PID $($watchers[0].ProcessId))…" -ForegroundColor Yellow
+        Write-Host "Перезапуск watcher ($runningKind, PID $runningPid)…" -ForegroundColor Yellow
         foreach ($w in $watchers) {
             Stop-Process -Id $w.ProcessId -Force -ErrorAction SilentlyContinue
         }
         Start-Sleep -Seconds 2
+    } elseif ($runningKind -eq $Tunnel) {
+        Write-Host "Watcher ($Tunnel) уже работает (PID $runningPid). Окно с туннелем не закрывайте." -ForegroundColor Green
+        Write-Host "Перезапуск: добавьте -RestartWatcher" -ForegroundColor DarkGray
+        exit 0
     } else {
-        Write-Error "Watcher уже запущен (PID $($watchers[0].ProcessId)). Укажите -RestartWatcher или остановите Ctrl+C в том окне."
+        Write-Error @"
+Watcher уже запущен ($runningKind, PID $runningPid), а вы просите -Tunnel $Tunnel.
+Остановите Ctrl+C в том окне или перезапустите:
+  powershell -ExecutionPolicy Bypass -File scripts\start_laptop.ps1 -Tunnel $Tunnel -RestartWatcher
+"@
     }
 }
 
