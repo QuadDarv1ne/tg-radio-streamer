@@ -378,6 +378,20 @@ def test_health_reports_running_counts(tmp_path, monkeypatch) -> None:
     assert data["targets_total"] == 0
 
 
+def test_status_accepts_control_token_or_bearer(tmp_path, monkeypatch) -> None:
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setenv("CONTROL_TOKEN", "test-secret")
+    cfg = WorkerConfig()
+    cfg.data_dir = str(tmp_path)
+    cfg.control_token = "test-secret"
+    worker = StreamerWorker(cfg)
+    client = TestClient(worker.build_api())
+    assert client.get("/status").status_code == 401
+    assert client.get("/status", headers={"X-Control-Token": "test-secret"}).status_code == 200
+    assert client.get("/status", headers={"Authorization": "Bearer test-secret"}).status_code == 200
+
+
 def test_spawn_closes_log_handle_on_failure(tmp_path, monkeypatch) -> None:
     async def _boom(*args, **kwargs):
         raise FileNotFoundError("ffmpeg нет")

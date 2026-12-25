@@ -23,6 +23,7 @@ def test_run_checks_token_ok(tmp_path, monkeypatch) -> None:
     mod = _load()
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:ABC")
     monkeypatch.setenv("CONTROL_URL", "")
+    monkeypatch.setenv("CONTROL_TOKEN", "local-test")
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.delenv("ADMIN_IDS", raising=False)
     from bot.stations import STATIONS
@@ -44,7 +45,10 @@ def test_run_checks_token_ok(tmp_path, monkeypatch) -> None:
         def __exit__(self, *args) -> None:
             return None
 
-    with patch("urllib.request.urlopen", return_value=_Resp()):
+    with (
+        patch("urllib.request.urlopen", return_value=_Resp()),
+        patch.object(mod, "_local_port_open", return_value=False),
+    ):
         rows, failures = mod.run_checks()
     assert failures == 0
     assert any(r["check"] == "TELEGRAM_BOT_TOKEN" and r["ok"] for r in rows)

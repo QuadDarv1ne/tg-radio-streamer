@@ -11,6 +11,7 @@ import argparse
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import urllib.error
@@ -27,7 +28,7 @@ except ImportError:
 
 from bot.config import split_ids  # noqa: E402
 from bot.stations import STATIONS  # noqa: E402
-from bot.worker_monitor import probe_worker  # noqa: E402
+from bot.worker_monitor import fetch_worker_json, probe_worker  # noqa: E402
 from streamer.station_art import art_file_path  # noqa: E402
 from streamer.version import __version__  # noqa: E402
 
@@ -43,6 +44,29 @@ def _tg_get_me(token: str) -> tuple[bool, str]:
         return False, str(data)
     except urllib.error.URLError as exc:
         return False, str(exc.reason)
+
+
+def _local_port_open(port: int, *, host: str = "127.0.0.1", timeout: float = 0.8) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def _check_local_status(token: str) -> tuple[bool, str]:
+    if not _local_port_open(8080):
+        return True, "воркер не слушает :8080"
+    if not token:
+        return False, "CONTROL_TOKEN не задан — /status вернёт 401"
+    try:
+        data = fetch_worker_json("http://127.0.0.1:8080", "/status", token, timeout=8.0)
+    except RuntimeError as exc:
+        return False, str(exc)[:200]
+    targets = data.get("targets") if isinstance(data, dict) else None
+    n = len(targets) if isinstance(targets, list) else 0
+    running = sum(1 for t in targets if isinstance(t, dict) and t.get("running")) if isinstance(targets, list) else 0
+    return True, f"ok, целей {n}, в эфире {running}"
 
 
 def _check_ffmpeg(bin_name: str) -> tuple[bool, str]:
@@ -90,6 +114,14 @@ def run_checks() -> tuple[list[dict], int]:
 
     control_url = os.getenv("CONTROL_URL", "").strip()
     control_token = os.getenv("CONTROL_TOKEN", "").strip()
+    if not control_token and _local_port_open(8080):
+        add("CONTROL_TOKEN", False, "нужен для /status и control API на :8080")
+    elif control_token:
+        add("CONTROL_TOKEN", True, "задан")
+
+    ok, detail = _check_local_status(control_token)
+    add("worker /status (127.0.0.1:8080)", ok, detail)
+
     if control_url:
         result = probe_worker(control_url, control_token, timeout=8.0)
         add("CONTROL_URL", result.ok, result.message or "ok")

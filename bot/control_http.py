@@ -1,6 +1,29 @@
 """Заголовки HTTP к control API воркера (туннели localtunnel и т.п.)."""
 from __future__ import annotations
 
+import secrets
+from collections.abc import Mapping
+from typing import Any
+
+
+def extract_control_token(headers: Mapping[str, Any]) -> str:
+    """Токен из X-Control-Token или Authorization: Bearer …"""
+    direct = headers.get("X-Control-Token") or headers.get("x-control-token")
+    if direct:
+        return str(direct).strip()
+    auth = headers.get("Authorization") or headers.get("authorization") or ""
+    auth = str(auth).strip()
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip()
+    return ""
+
+
+def control_token_valid(headers: Mapping[str, Any], expected: str) -> bool:
+    if not expected:
+        return True
+    supplied = extract_control_token(headers)
+    return secrets.compare_digest(supplied, expected)
+
 
 def default_control_timeout(base_url: str, env_value: str | None = None) -> float:
     """Сколько ждать ответ воркера (сек). loca.lt и POST /start часто >10 с."""

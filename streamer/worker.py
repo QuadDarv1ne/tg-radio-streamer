@@ -841,10 +841,17 @@ class StreamerWorker:
 
         @app.middleware("http")
         async def check_token(request: Request, call_next):
+            from bot.control_http import control_token_valid
+
             if request.url.path in ("/", "/health", "/metrics"):
                 return await call_next(request)
-            if token and request.headers.get("X-Control-Token") != token:
-                return JSONResponse({"detail": "Неверный X-Control-Token"}, status_code=401)
+            if token and not control_token_valid(request.headers, token):
+                return JSONResponse(
+                    {
+                        "detail": "Нужен заголовок X-Control-Token или Authorization: Bearer <CONTROL_TOKEN>",
+                    },
+                    status_code=401,
+                )
             return await call_next(request)
 
         @app.get("/")
