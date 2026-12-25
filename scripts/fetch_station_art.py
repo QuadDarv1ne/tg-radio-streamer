@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -20,6 +21,20 @@ from bot.stations import STATIONS, Station  # noqa: E402
 
 UA = "tg-radio-streamer/art-fetch"
 DEFAULT_SIZE = "1280x720"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BUNDLED_DIR = os.path.join(ROOT, "assets", "station_art")
+
+
+def copy_bundled(st: Station, dest_jpg: str) -> bool:
+    """Локальный резерв из репозитория (assets/station_art/<id>.jpg)."""
+    src = os.path.join(BUNDLED_DIR, f"{st.id}.jpg")
+    if not os.path.isfile(src):
+        return False
+    try:
+        shutil.copy2(src, dest_jpg)
+        return os.path.getsize(dest_jpg) >= 500
+    except OSError:
+        return False
 
 
 def _image_ext(data: bytes) -> str:
@@ -123,16 +138,20 @@ def normalize(ffmpeg: str, src: str, dest: str, size: str) -> bool:
 
 def fetch_one(st: Station, out_dir: str, size: str, ffmpeg: str, *, skip_existing: bool) -> str:
     final = os.path.join(out_dir, f"{st.id}.jpg")
-    if skip_existing and os.path.isfile(final) and os.path.getsize(final) > 500:
+    if skip_existing and os.path.isfile(final) and os.path.getsize(final) > 12_000:
         return "skip"
     with tempfile.TemporaryDirectory() as tmp:
         raw = download(st.artwork_url, tmp)
         if not raw:
+            if copy_bundled(st, final):
+                return "bundled"
             if placeholder(st, final, size, ffmpeg):
                 return "placeholder"
             return "fail"
         if normalize(ffmpeg, raw, final, size):
             return "ok"
+        if copy_bundled(st, final):
+            return "bundled"
         if placeholder(st, final, size, ffmpeg):
             return "placeholder"
     return "fail"
@@ -173,7 +192,7 @@ def main() -> int:
                 result = "fail"
         else:
             result = fetch_one(st, out_dir, args.size, args.ffmpeg, skip_existing=args.skip_existing)
-        mark = {"ok": "[OK]", "placeholder": "[~~]", "fail": "[!!]", "skip": "[—]"}[result]
+        mark = {"ok": "[OK]", "bundled": "[≡]", "placeholder": "[~~]", "fail": "[!!]", "skip": "[—]"}[result]
         if result == "fail":
             fail += 1
         elif result == "skip":

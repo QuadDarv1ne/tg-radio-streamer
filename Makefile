@@ -23,5 +23,6 @@ doctor:
 	$(PYTHON) scripts/doctor.py
 
 art:
+	$(PYTHON) scripts/sync_bundled_art.py
 	$(PYTHON) scripts/fetch_station_art.py --skip-existing
-	$(PYTHON) scripts/fetch_station_art.py --placeholder-only --skip-existing
+	$(PYTHON) scripts/seed_art_from_local.py

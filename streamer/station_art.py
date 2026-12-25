@@ -6,12 +6,25 @@ import os
 from bot.stations import station_for_source
 
 
-def art_file_path(data_dir: str, station_id: str) -> str:
+def _preferred_station_id(data_dir: str, source_url: str) -> str:
+    meta = os.path.join(data_dir, "source_station.txt")
+    try:
+        with open(meta, encoding="utf-8") as fh:
+            sid = fh.read().strip()
+        if sid and art_file_path(data_dir, sid, absolute=False):
+            return sid
+    except OSError:
+        pass
+    st = station_for_source(source_url)
+    return st.id if st else ""
+
+
+def art_file_path(data_dir: str, station_id: str, *, absolute: bool = True) -> str:
     base = os.path.join(data_dir, "art", station_id)
     for ext in (".jpg", ".jpeg", ".png", ".webp"):
         path = base + ext
         if os.path.isfile(path):
-            return path
+            return os.path.abspath(path) if absolute else path
     return ""
 
 
@@ -23,6 +36,11 @@ def resolve_video_cover(
     cfg_video_image: str,
 ) -> tuple[str, str, str | None]:
     """(video_mode, video_image, station_id|None) — при наличии art переключаемся на image."""
+    sid = _preferred_station_id(data_dir, source_url)
+    if sid:
+        art = art_file_path(data_dir, sid)
+        if art:
+            return "image", art, sid
     st = station_for_source(source_url)
     if st:
         art = art_file_path(data_dir, st.id)

@@ -13,6 +13,7 @@ import time
 from typing import Any
 
 import uvicorn
+from bot.stations import station_for_source
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel
@@ -194,6 +195,18 @@ class StreamerWorker:
         except OSError:
             log.warning("Не удалось сохранить источник в %s", self._source_path)
 
+    @property
+    def _source_station_path(self) -> str:
+        return os.path.join(self.cfg.data_dir, "source_station.txt")
+
+    def _save_source_station(self, station_id: str) -> None:
+        try:
+            os.makedirs(self.cfg.data_dir, exist_ok=True)
+            with open(self._source_station_path, "w", encoding="utf-8") as fh:
+                fh.write(station_id.strip())
+        except OSError:
+            log.warning("Не удалось сохранить source_station в %s", self._source_station_path)
+
     # ---------- управление стримами ----------
 
     async def seed_from_env(self) -> list[str]:
@@ -349,6 +362,8 @@ class StreamerWorker:
             raise ValueError("Источник должен быть http(s):// ссылкой")
         self.source = url
         self._save_source(url)
+        picked = station_for_source(url)
+        self._save_source_station(picked.id if picked else "")
         for target in self.store.all():  # идущие стримы перезапускаются с новым источником
             if target.enabled:
                 await self._spawn(target)
