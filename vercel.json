@@ -1,6 +1,13 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [
-    { "source": "/webhook", "destination": "/api/index" }
-  ]
+    { "source": "/webhook", "destination": "/api/index" },
+    { "source": "/health", "destination": "/api/index" },
+    { "source": "/", "destination": "/api/index" }
+  ],
+  "functions": {
+    "api/index.py": {
+      "excludeFiles": "{assets/**,data/**,tests/**,deploy/**,.venv/**,**/__pycache__/**}"
+    }
+  }
 }
