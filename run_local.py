@@ -45,10 +45,11 @@ async def main() -> None:
     logging.info("Бот запущен (long polling). Ctrl+C — остановка бота и стримов.")
     watchdog_task = asyncio.create_task(worker.watchdog())
     data_watch_task = asyncio.create_task(worker.watch_data_files())
+    probe_task = asyncio.create_task(worker.watch_station_probe())
     try:
         await dp.start_polling(bot)
     finally:
-        for task in (watchdog_task, data_watch_task):
+        for task in (watchdog_task, data_watch_task, probe_task):
             task.cancel()
             try:
                 await task

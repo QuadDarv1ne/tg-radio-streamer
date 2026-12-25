@@ -172,6 +172,7 @@ STATIONS: tuple[Station, ...] = (
         "ретро",
         "https://retro.hostingradio.ru:8040/retro128.mp3",
         "https://retrofm.ru/favicon.ico",
+        catalog=False,
     ),
     Station(
         "montecarlo",
@@ -193,6 +194,7 @@ STATIONS: tuple[Station, ...] = (
         "танцевальная",
         "https://radiorecord.hostingradio.ru/rr_320.mp3",
         "https://www.radiorecord.ru/favicon.ico",
+        catalog=False,
     ),
     Station(
         "energy",

@@ -1,12 +1,12 @@
 """Обработка callback_data инлайн-кнопок (синхронно, для Netlify)."""
 from __future__ import annotations
 
-import os
-
+from .catalog_health import sync_station_health
 from .control_sync import ControlSyncError, SyncRemoteController
 from .keyboards import main_keyboard, stations_keyboard, targets_keyboard
 from .metrics_format import format_metrics_summary
 from .reply import BotReply
+from .station_health import station_visible_in_catalog
 from .station_select import format_source_picked, stations_picker_text
 from .stations import STATION_BY_ID
 from .status_format import format_status
@@ -31,9 +31,10 @@ def handle_callback(data: str, ctrl: SyncRemoteController | None) -> BotReply:
         return BotReply(format_status(st), targets_keyboard(st))
     if data == "rad":
         st = _status_dict(ctrl)
+        health = sync_station_health(ctrl)
         return BotReply(
             stations_picker_text(st.get("source", ""), 0),
-            stations_keyboard(page=0, current_source=st.get("source", "")),
+            stations_keyboard(page=0, current_source=st.get("source", ""), health=health or None),
         )
     if data.startswith("r:p:"):
         try:
@@ -41,9 +42,10 @@ def handle_callback(data: str, ctrl: SyncRemoteController | None) -> BotReply:
         except ValueError as e:
             raise ControlSyncError("Некорректная страница списка станций") from e
         st = _status_dict(ctrl)
+        health = sync_station_health(ctrl)
         return BotReply(
             stations_picker_text(st.get("source", ""), page),
-            stations_keyboard(page=page, current_source=st.get("source", "")),
+            stations_keyboard(page=page, current_source=st.get("source", ""), health=health or None),
         )
     if data.startswith("r:s:"):
         station_id = data[4:]
@@ -53,9 +55,8 @@ def handle_callback(data: str, ctrl: SyncRemoteController | None) -> BotReply:
         picked = STATION_BY_ID[station_id]
         if not picked.catalog:
             raise ControlSyncError("Эта станция временно убрана из каталога — выберите другую.")
-        from .station_health import load_health, station_visible_in_catalog
-
-        if not station_visible_in_catalog(station_id, load_health(os.getenv("DATA_DIR", "data"))):
+        health = sync_station_health(ctrl)
+        if health and not station_visible_in_catalog(station_id, health):
             raise ControlSyncError("Поток станции сейчас недоступен (smoke-test). Выберите другую.")
         status = c.set_source(picked.url)
         return BotReply(

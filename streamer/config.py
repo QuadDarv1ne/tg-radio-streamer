@@ -79,6 +79,14 @@ class WorkerConfig:
         default_factory=lambda: float(os.getenv("WATCH_DATA_INTERVAL", "10"))
     )
 
+    # Периодический smoke-test каталога станций на воркере (0 — выключено).
+    station_probe_interval_hours: float = field(
+        default_factory=lambda: float(os.getenv("STATION_PROBE_INTERVAL_HOURS", "24"))
+    )
+    station_probe_timeout: float = field(
+        default_factory=lambda: float(os.getenv("STATION_PROBE_TIMEOUT", "12"))
+    )
+
     def validate(self) -> None:
         import logging
 

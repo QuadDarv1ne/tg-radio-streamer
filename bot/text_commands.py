@@ -5,6 +5,7 @@ import html
 
 from streamer.version import __version__
 
+from .catalog_health import effective_catalog_stations_from_health, sync_station_health
 from .control_sync import ControlSyncError, SyncRemoteController
 from .keyboards import main_keyboard, stations_keyboard, targets_keyboard
 from .log_format import format_target_log
@@ -33,7 +34,8 @@ HELP_TEXT = (
     "/source — сменить радио по id: <code>/source rp_main</code> или URL\n"
     "/logs — хвост лога цели: <code>/logs имя</code> или <code>/logs имя 30</code>\n"
     "/summary — краткая сводка (эфиры, рестарты, uptime)\n"
-    "/reload — перечитать targets.json и source.txt с диска\n\n"
+    "/reload — перечитать targets.json и source.txt с диска\n"
+    "/probe — smoke-test каталога станций на воркере (админы)\n\n"
     "⚠️ Один RTMP-ключ — один источник: не запускайте параллельно OBS на тот же ключ.\n"
     "Новый эфир в Telegram = новый ключ: обновите его через /add."
 )
@@ -133,6 +135,18 @@ def handle_text_command(text: str, ctrl: SyncRemoteController | None) -> BotRepl
             main_keyboard(),
         )
 
+    if text.startswith("/probe"):
+        c = require_controller(ctrl)
+        result = c.probe_stations()
+        stations = result.get("stations") or []
+        failures = int(result.get("failures", 0))
+        ok_count = len(stations) - failures
+        lines = [f"🔍 Каталог: {ok_count}/{len(stations)} потоков доступны."]
+        for row in stations:
+            if not row.get("ok"):
+                lines.append(f"• <code>{row.get('id')}</code>: {row.get('detail', '')[:120]}")
+        return BotReply("\n".join(lines), main_keyboard())
+
     if text.startswith("/logs"):
         parts = text.split()
         if len(parts) < 2:
@@ -147,16 +161,23 @@ def handle_text_command(text: str, ctrl: SyncRemoteController | None) -> BotRepl
 
     if text.startswith("/radio"):
         st = ctrl.status() if ctrl else _offline_status()
+        health = sync_station_health(ctrl)
         return BotReply(
             stations_picker_text(st.get("source", ""), 0),
-            stations_keyboard(page=0, current_source=st.get("source", "")),
+            stations_keyboard(page=0, current_source=st.get("source", ""), health=health or None),
         )
 
     if text.startswith("/source"):
         parts = text.split(maxsplit=1)
         arg = parts[1].strip() if len(parts) > 1 else ""
         if not arg:
-            preset_lines = "\n".join(f"• <code>{s.id}</code> — {s.title}" for s in effective_catalog_stations()[:8])
+            health = sync_station_health(ctrl)
+            catalog = (
+                effective_catalog_stations_from_health(health)
+                if health
+                else effective_catalog_stations()
+            )
+            preset_lines = "\n".join(f"• <code>{s.id}</code> — {s.title}" for s in catalog[:8])
             return BotReply(
                 f"📻 Каталог из {len(PRESET_SOURCES)} пресетов. "
                 "Удобнее: <code>/radio</code> или кнопка «Радиостанции».\n\n"
@@ -170,5 +191,5 @@ def handle_text_command(text: str, ctrl: SyncRemoteController | None) -> BotRepl
 
     return BotReply(
         "Неизвестная команда. Доступны: /start, /help, /status, /targets, "
-        "/play, /stop, /add, /remove, /radio, /source, /logs, /summary, /reload."
+        "/play, /stop, /add, /remove, /radio, /source, /logs, /summary, /reload, /probe."
     )

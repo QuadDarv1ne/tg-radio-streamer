@@ -16,6 +16,7 @@ from typing import Any
 import uvicorn
 from bot.retunefm import is_retunefm_station_page, resolve_retunefm_page
 from bot.source_verify import probe_radio_url
+from bot.station_health import load_health, run_station_probe
 from bot.stations import default_station, station_for_source
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
@@ -358,6 +359,25 @@ class StreamerWorker:
     def _sync_data_mtimes(self) -> None:
         self._data_mtimes_snapshot = self._current_data_mtimes()
 
+    async def watch_station_probe(self) -> None:
+        """Периодический smoke-test каталога (STATION_PROBE_INTERVAL_HOURS)."""
+        interval_h = self.cfg.station_probe_interval_hours
+        if interval_h <= 0:
+            return
+        interval = max(3600.0, interval_h * 3600.0)
+        await asyncio.sleep(min(300.0, interval * 0.1))  # не долбить сразу после старта
+        while True:
+            try:
+                result = await self.probe_stations_catalog()
+                log.info(
+                    "Автопроверка станций: %s/%s доступны",
+                    len(result.get("stations", [])) - result.get("failures", 0),
+                    len(result.get("stations", [])),
+                )
+            except Exception:  # noqa: BLE001
+                log.exception("Ошибка автопроверки станций")
+            await asyncio.sleep(interval)
+
     async def watch_data_files(self) -> None:
         """При WATCH_DATA_FILES=1 перечитывает targets/source после правок на диске."""
         while True:
@@ -580,6 +600,24 @@ class StreamerWorker:
         await self._sync_enabled_streams(force=True)
         self._sync_data_mtimes()
         return self.status()
+
+    def station_health_snapshot(self) -> dict[str, Any]:
+        health = load_health(self.cfg.data_dir)
+        return {"ok": True, "health": health}
+
+    async def probe_stations_catalog(self) -> dict[str, Any]:
+        timeout = max(3.0, self.cfg.station_probe_timeout)
+        rows, failures = await asyncio.to_thread(
+            run_station_probe,
+            data_dir=self.cfg.data_dir,
+            timeout=timeout,
+        )
+        return {
+            "ok": failures == 0,
+            "failures": failures,
+            "stations": rows,
+            "health": load_health(self.cfg.data_dir),
+        }
 
     async def reload_from_disk(self) -> dict[str, Any]:
         """Перечитать targets.json и source.txt с диска; синхронизировать ffmpeg."""
@@ -871,6 +909,14 @@ class StreamerWorker:
         async def reload_from_disk() -> dict:
             return await self.reload_from_disk()
 
+        @app.get("/stations/health")
+        async def stations_health() -> dict:
+            return self.station_health_snapshot()
+
+        @app.post("/stations/probe")
+        async def stations_probe() -> dict:
+            return await self._safe(self.probe_stations_catalog)
+
         return app
 
     @staticmethod
@@ -935,10 +981,11 @@ async def run_worker(cfg: WorkerConfig, host: str | None = None, port: int | Non
     )
     watchdog_task = asyncio.create_task(worker.watchdog())
     data_watch_task = asyncio.create_task(worker.watch_data_files())
+    probe_task = asyncio.create_task(worker.watch_station_probe())
     try:
         await server.serve()
     finally:
-        for task in (watchdog_task, data_watch_task):
+        for task in (watchdog_task, data_watch_task, probe_task):
             task.cancel()
             try:
                 await task

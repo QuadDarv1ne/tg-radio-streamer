@@ -52,6 +52,12 @@ class Controller(ABC):
     @abstractmethod
     async def reload_from_disk(self) -> dict[str, Any]: ...
 
+    @abstractmethod
+    async def station_health(self) -> dict[str, Any]: ...
+
+    @abstractmethod
+    async def probe_stations(self) -> dict[str, Any]: ...
+
 
 class LocalController(Controller):
     """Бот и стример в одном процессе (run_local.py) — прямые вызовы воркера."""
@@ -95,6 +101,12 @@ class LocalController(Controller):
     async def reload_from_disk(self) -> dict[str, Any]:
         return await self._call(self._worker.reload_from_disk)
 
+    async def station_health(self) -> dict[str, Any]:
+        return self._worker.station_health_snapshot()
+
+    async def probe_stations(self) -> dict[str, Any]:
+        return await self._call(self._worker.probe_stations_catalog)
+
 
 class RemoteController(Controller):
     """Бот на Vercel/Netlify управляет воркером через его control API."""
@@ -104,12 +116,19 @@ class RemoteController(Controller):
         self._headers = control_request_headers(base_url, token)
         self._timeout = aiohttp.ClientTimeout(total=timeout)
 
-    async def _request(self, method: str, path: str, body: dict | None = None) -> dict[str, Any]:
+    async def _request(
+        self,
+        method: str,
+        path: str,
+        body: dict | None = None,
+        *,
+        timeout: aiohttp.ClientTimeout | None = None,
+    ) -> dict[str, Any]:
         url = self._base + path
         try:
             async with aiohttp.ClientSession() as session:
                 async with session.request(
-                    method, url, json=body, headers=self._headers, timeout=self._timeout
+                    method, url, json=body, headers=self._headers, timeout=timeout or self._timeout
                 ) as resp:
                     text = await resp.text()
                     if resp.status == 200:
@@ -163,6 +182,14 @@ class RemoteController(Controller):
     async def reload_from_disk(self) -> dict[str, Any]:
         return await self._request("POST", "/reload")
 
+    async def station_health(self) -> dict[str, Any]:
+        return await self._request("GET", "/stations/health")
+
+    async def probe_stations(self) -> dict[str, Any]:
+        total = float(self._timeout.total or 10)
+        probe_timeout = aiohttp.ClientTimeout(total=max(300.0, total))
+        return await self._request("POST", "/stations/probe", {}, timeout=probe_timeout)
+
 
 class OfflineController(Controller):
     """CONTROL_URL не задан: бот отвечает, но управлять нечем."""
@@ -199,6 +226,12 @@ class OfflineController(Controller):
         raise ControllerError(self.MESSAGE)
 
     async def reload_from_disk(self) -> dict[str, Any]:
+        raise ControllerError(self.MESSAGE)
+
+    async def station_health(self) -> dict[str, Any]:
+        return {"ok": True, "health": {}}
+
+    async def probe_stations(self) -> dict[str, Any]:
         raise ControllerError(self.MESSAGE)
 
 

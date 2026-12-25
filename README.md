@@ -74,6 +74,10 @@ Windows — то же самое: `py -3 -m venv .venv`, `.venv\Scripts\activate
 ```bash
 # Один запуск (Windows): воркер в отдельном окне + туннель/Vercel в этом
 powershell -ExecutionPolicy Bypass -File scripts\start_laptop.ps1
+# Стабильнее localtunnel: -Tunnel cloudflared (нужен cloudflared в PATH)
+
+# Автозапуск при входе в Windows:
+# powershell -ExecutionPolicy Bypass -File deploy\windows\install_autostart.ps1 -Tunnel cloudflared
 
 # Вручную: терминал 1 — python -m streamer.worker
 # терминал 2 — python scripts/localtunnel_vercel_watch.py (vercel login, см. DEPLOY.md §10.1)
@@ -145,7 +149,9 @@ python scripts/probe_stations.py   # или: make probe-stations
 # результат → data/station_health.json
 ```
 
-Windows (Планировщик заданий): ежедневно `python D:\GitHub\tg-radio-streamer\scripts\probe_stations.py`, каталог — корень репо, venv python.
+На Vercel бот читает `station_health` с воркера (`GET /stations/health`). Вручную: `/probe` в Telegram (админы). На воркере по умолчанию автопроверка раз в 24 ч (`STATION_PROBE_INTERVAL_HOURS`).
+
+Windows (Планировщик заданий): дублировать не обязательно, если воркер всегда включён; иначе ежедневно `python scripts/probe_stations.py`.
 
 **Обложки на видео:** `python scripts/fetch_station_art.py` (файлы в `data/art/`). При смене станции воркер подставляет картинку в эфир. Для качества: `VIDEO_SIZE=1280x720`, `VIDEO_BITRATE=250k` в `.env`.
 

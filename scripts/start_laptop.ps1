@@ -5,7 +5,10 @@
 # Откроется второе окно с воркером (если ещё не запущен). Это окно — туннель; не закрывайте.
 
 param(
-    [switch]$RestartWorker
+    [switch]$RestartWorker,
+    [switch]$RestartWatcher,
+    [ValidateSet("localtunnel", "cloudflared")]
+    [string]$Tunnel = "localtunnel"
 )
 
 $ErrorActionPreference = "Stop"
@@ -47,18 +50,39 @@ if (-not (Test-WorkerUp)) {
     Write-Host "Воркер уже слушает :8080" -ForegroundColor Green
 }
 
+$watchScripts = @("*localtunnel_vercel_watch*", "*cloudflared_vercel_watch*")
 $watchers = @(Get-CimInstance Win32_Process -Filter "Name='python.exe'" -ErrorAction SilentlyContinue |
-    Where-Object { $_.CommandLine -like '*localtunnel_vercel_watch*' })
+    Where-Object {
+        $cmd = $_.CommandLine
+        ($watchScripts | Where-Object { $cmd -like $_ }).Count -gt 0
+    })
 if ($watchers.Count -gt 0) {
-    Write-Error "Watcher уже запущен (PID $($watchers[0].ProcessId)). Закройте его или остановите Ctrl+C в том окне."
+    if ($RestartWatcher) {
+        Write-Host "Перезапуск watcher (PID $($watchers[0].ProcessId))…" -ForegroundColor Yellow
+        foreach ($w in $watchers) {
+            Stop-Process -Id $w.ProcessId -Force -ErrorAction SilentlyContinue
+        }
+        Start-Sleep -Seconds 2
+    } else {
+        Write-Error "Watcher уже запущен (PID $($watchers[0].ProcessId)). Укажите -RestartWatcher или остановите Ctrl+C в том окне."
+    }
+}
+
+if ($Tunnel -eq "cloudflared") {
+    $watchPath = Join-Path $Root "scripts\cloudflared_vercel_watch.py"
+    $tunnelLabel = "cloudflared (рекомендуется)"
+} else {
+    $watchPath = Join-Path $Root "scripts\localtunnel_vercel_watch.py"
+    $tunnelLabel = "localtunnel"
 }
 
 Write-Host @"
 
-=== Туннель + Vercel (держите ЭТО окно открытым) ===
+=== Туннель ($tunnelLabel) + Vercel (держите ЭТО окно открытым) ===
 Проверка: https://tg-radio-streamer.vercel.app/health  -> worker.ok: true
 Telegram: /status
+Автозапуск при входе: deploy\windows\install_autostart.ps1 -Tunnel $Tunnel
 
 "@ -ForegroundColor Cyan
 
-& $py (Join-Path $Root "scripts\localtunnel_vercel_watch.py") @args
+& $py $watchPath @args

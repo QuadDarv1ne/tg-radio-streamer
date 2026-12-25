@@ -26,12 +26,20 @@ class SyncRemoteController:
         headers["Content-Type"] = "application/json"
         return headers
 
-    def _request(self, method: str, path: str, body: dict | None = None) -> dict[str, Any]:
+    def _request(
+        self,
+        method: str,
+        path: str,
+        body: dict | None = None,
+        *,
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
         url = self._base + path
         data = json.dumps(body).encode("utf-8") if body is not None else None
         req = urllib.request.Request(url, data=data, headers=self._headers(), method=method)
+        wait = self._timeout if timeout is None else timeout
         try:
-            with urllib.request.urlopen(req, timeout=self._timeout) as resp:
+            with urllib.request.urlopen(req, timeout=wait) as resp:
                 text = resp.read().decode("utf-8", errors="replace")
         except urllib.error.HTTPError as exc:
             text = exc.read().decode("utf-8", errors="replace")
@@ -77,3 +85,9 @@ class SyncRemoteController:
 
     def reload_from_disk(self) -> dict[str, Any]:
         return self._request("POST", "/reload")
+
+    def station_health(self) -> dict[str, Any]:
+        return self._request("GET", "/stations/health")
+
+    def probe_stations(self) -> dict[str, Any]:
+        return self._request("POST", "/stations/probe", {}, timeout=max(300.0, self._timeout))

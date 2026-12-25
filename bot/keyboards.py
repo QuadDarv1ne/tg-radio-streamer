@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from .catalog_health import effective_catalog_stations_from_health
 from .station_select import short_station_title
 from .stations import effective_catalog_stations, station_for_source
 
@@ -24,9 +25,18 @@ def main_keyboard() -> dict[str, Any]:
     }
 
 
-def stations_keyboard(*, page: int = 0, current_source: str = "") -> dict[str, Any]:
+def stations_keyboard(
+    *,
+    page: int = 0,
+    current_source: str = "",
+    health: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     """Список станций с пагинацией; r:s:<id> — выбор, r:p:<n> — страница."""
-    stations = effective_catalog_stations()
+    stations = (
+        effective_catalog_stations_from_health(health)
+        if health is not None
+        else effective_catalog_stations()
+    )
     total = len(stations)
     pages = max(1, (total + STATIONS_PER_PAGE - 1) // STATIONS_PER_PAGE)
     page = max(0, min(page, pages - 1))

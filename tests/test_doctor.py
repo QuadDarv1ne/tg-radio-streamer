@@ -53,6 +53,7 @@ def test_run_checks_token_ok(tmp_path, monkeypatch) -> None:
 def test_doctor_main_json(monkeypatch) -> None:
     mod = _load()
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "")
+    monkeypatch.setenv("CONTROL_URL", "")
     saved = sys.argv
     try:
         sys.argv = ["doctor.py", "--json"]

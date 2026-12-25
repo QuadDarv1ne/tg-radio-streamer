@@ -16,6 +16,7 @@ from aiogram.types import (
 )
 from streamer.version import __version__
 
+from .catalog_health import effective_catalog_for_controller, fetch_station_health
 from .config import split_ids
 from .controller import Controller, ControllerError
 from .keyboards import main_keyboard as main_keyboard_dict
@@ -25,8 +26,9 @@ from .log_format import format_target_log
 from .menu import BOT_MENU
 from .metrics_format import format_metrics_summary
 from .presets import PRESET_SOURCES
+from .station_health import station_visible_in_catalog
 from .station_select import format_set_source_reply, format_source_picked, source_url_for_arg, stations_picker_text
-from .stations import STATION_BY_ID, effective_catalog_stations
+from .stations import STATION_BY_ID
 from .status_format import format_status
 from .text_commands import HELP_TEXT
 from .validation import check_name, check_rtmp
@@ -61,9 +63,13 @@ def targets_keyboard(st: dict) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup.model_validate(targets_keyboard_dict(st))
 
 
-def stations_keyboard(st: dict, page: int = 0) -> InlineKeyboardMarkup:
+def stations_keyboard(
+    st: dict, page: int = 0, *, health: dict | None = None
+) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup.model_validate(
-        stations_keyboard_dict(page=page, current_source=st.get("source", ""))
+        stations_keyboard_dict(
+            page=page, current_source=st.get("source", ""), health=health
+        )
     )
 
 
@@ -163,6 +169,19 @@ async def cmd_reload(message: Message, controller: Controller) -> None:
     )
 
 
+async def cmd_probe_stations(message: Message, controller: Controller) -> None:
+    await message.answer("🔍 Проверяю потоки каталога на воркере…")
+    result = await controller.probe_stations()
+    stations = result.get("stations") or []
+    failures = int(result.get("failures", 0))
+    ok_count = len(stations) - failures
+    lines = [f"Каталог: {ok_count}/{len(stations)} потоков доступны."]
+    for row in stations:
+        if not row.get("ok"):
+            lines.append(f"• <code>{row.get('id')}</code>: {row.get('detail', '')[:120]}")
+    await message.answer("\n".join(lines), reply_markup=main_keyboard())
+
+
 async def cmd_logs(message: Message, command: CommandObject, controller: Controller) -> None:
     parts = (command.args or "").split()
     if len(parts) < 1:
@@ -182,16 +201,18 @@ async def cmd_logs(message: Message, command: CommandObject, controller: Control
 
 async def cmd_radio(message: Message, controller: Controller) -> None:
     st = await controller.status()
+    health = await fetch_station_health(controller)
     await message.answer(
         stations_picker_text(st.get("source", ""), 0),
-        reply_markup=stations_keyboard(st, 0),
+        reply_markup=stations_keyboard(st, 0, health=health),
     )
 
 
 async def cmd_source(message: Message, command: CommandObject, controller: Controller) -> None:
     arg = (command.args or "").strip()
     if not arg:
-        preset_lines = "\n".join(f"• <code>{s.id}</code> — {s.title}" for s in effective_catalog_stations()[:8])
+        stations = await effective_catalog_for_controller(controller)
+        preset_lines = "\n".join(f"• <code>{s.id}</code> — {s.title}" for s in stations[:8])
         await message.answer(
             f"📻 Каталог из {len(PRESET_SOURCES)} пресетов. "
             "Удобнее: <code>/radio</code> или кнопка «Радиостанции».\n\n"
@@ -266,11 +287,12 @@ async def cb_stop_one(cb: CallbackQuery, controller: Controller) -> None:
 
 async def cb_stations_open(cb: CallbackQuery, controller: Controller) -> None:
     st = await controller.status()
+    health = await fetch_station_health(controller)
     if cb.message:
         await _edit_or_answer(
             cb.message,
             stations_picker_text(st.get("source", ""), 0),
-            stations_keyboard(st, 0),
+            stations_keyboard(st, 0, health=health),
         )
     await cb.answer()
 
@@ -281,11 +303,12 @@ async def cb_stations_page(cb: CallbackQuery, controller: Controller) -> None:
     except ValueError:
         page = 0
     st = await controller.status()
+    health = await fetch_station_health(controller)
     if cb.message:
         await _edit_or_answer(
             cb.message,
             stations_picker_text(st.get("source", ""), page),
-            stations_keyboard(st, page),
+            stations_keyboard(st, page, health=health),
         )
     await cb.answer()
 
@@ -299,9 +322,8 @@ async def cb_station_pick(cb: CallbackQuery, controller: Controller) -> None:
     if not picked.catalog:
         await cb.answer("Станция временно недоступна в каталоге", show_alert=True)
         return
-    from .station_health import load_health, station_visible_in_catalog
-
-    if not station_visible_in_catalog(station_id, load_health(os.getenv("DATA_DIR", "data"))):
+    health = await fetch_station_health(controller)
+    if health and not station_visible_in_catalog(station_id, health):
         await cb.answer("Поток недоступен (последняя проверка). Выберите другую станцию.", show_alert=True)
         return
     status = await controller.set_source(picked.url)
@@ -361,6 +383,7 @@ def build_dispatcher(controller: Controller) -> Dispatcher:
     router.message.register(cmd_logs, Command("logs"))
     router.message.register(cmd_summary, Command("summary"))
     router.message.register(cmd_reload, Command("reload"))
+    router.message.register(cmd_probe_stations, Command("probe"))
     router.message.register(cmd_version, Command("version"))
 
     router.callback_query.register(cb_status, F.data == "stat")
