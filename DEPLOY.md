@@ -251,27 +251,60 @@ Telegram (через BotFather-подключённые каналы / «Эфи�
 
 ## 10.1 Домашний ПК + Vercel: localtunnel без ручного CONTROL_URL
 
-Если воркер на ноутбуке, а бот на Vercel, порт 8080 снаружи не открывают — используйте
-**localtunnel** и скрипт, который сам пишет URL в `.env` и на Vercel:
+Если воркер на **ноутбуке**, а бот на **Vercel**, порт 8080 снаружи не открывают — нужны
+**localtunnel** и два долгоживущих процесса на ПК. Бот в Telegram при этом работает через
+webhook на Vercel; **`run_local.py` не запускайте** — иначе два бота будут бороться за апдейты.
+
+### Один раз (настройка)
 
 ```bash
-# один раз
 npm i -g vercel
 vercel login
-vercel link   # в корне репозитория, проект tg-radio-streamer
-
-# каждый сеанс (воркер уже запущен)
-python -m streamer.worker
-python scripts/localtunnel_vercel_watch.py
+vercel link          # в корне репозитория: tg-radio-streamer
+python scripts/set_webhook.py https://tg-radio-streamer.vercel.app
 ```
 
-Windows: `powershell -File scripts\start_worker_tunnel.ps1` — то же самое.
+В `.env` на ноутбуке: `CONTROL_TOKEN`, `TELEGRAM_BOT_TOKEN`, `ADMIN_IDS`, цели в `data/targets.json`
+или `SEED_TARGETS`. На Windows для стабильного FFmpeg без дублей процессов задайте прямой путь:
+`FFMPEG_BIN=C:\Users\…\scoop\apps\ffmpeg\current\bin\ffmpeg.exe` (не scoop-shim).
 
-- При новом URL после обрыва туннеля скрипт **перезапустит** localtunnel и снова обновит Vercel + **Redeploy**.
-- Без Vercel CLI: `python scripts/localtunnel_vercel_watch.py --no-vercel` (только `.env`).
-- Только env без деплоя: `python scripts/push_vercel_env.py --url-only --no-deploy`.
+### Каждый день и после перезагрузки ноутбука
 
-Для CI без браузера: `VERCEL_TOKEN` из Vercel → Settings → Tokens (передаётся в `vercel` автоматически).
+Держите открытыми **два окна терминала** в каталоге репозитория (с активированным `.venv`):
+
+| Окно | Команда | Зачем |
+|------|---------|--------|
+| **1** | `python -m streamer.worker` | FFmpeg, control API `:8080`, watchdog, логи в `data/logs/` |
+| **2** | `python scripts/localtunnel_vercel_watch.py` | HTTPS-туннель → Vercel; обновляет `CONTROL_URL` и делает redeploy |
+
+Порядок: сначала **окно 1** (воркер), затем **окно 2** (туннель). Остановка: `Ctrl+C` в обоих,
+лучше сначала туннель, потом воркер.
+
+Windows (второе окно вместо команды выше):
+
+```powershell
+powershell -File scripts\start_worker_tunnel.ps1
+```
+
+(скрипт вызывает тот же `localtunnel_vercel_watch.py`.)
+
+После старта проверьте в Telegram: `/status` (▶️ цели) и при необходимости `/play`.
+Проверка с ПК: `https://tg-radio-streamer.vercel.app/health` → `worker.ok: true`.
+
+### Что делает `localtunnel_vercel_watch.py`
+
+1. Запускает `npx localtunnel@2.0.2 --port 8080`, ждёт строку `your url is: https://….loca.lt`.
+2. Пишет URL в **`.env`** (`CONTROL_URL`).
+3. Через CLI обновляет **CONTROL_URL** на Vercel (Production) и запускает **`vercel --prod`**.
+4. При обрыве туннеля перезапускает цикл с **новым** поддоменом (старый URL на Vercel больше не работает).
+
+Флаги:
+
+- `--no-vercel` — только `.env`, без Vercel CLI.
+- `--no-deploy` — обновить env на Vercel без redeploy.
+- `python scripts/push_vercel_env.py --url-only` — разовая синхронизация URL из `.env`.
+
+Для CI без браузера: **`VERCEL_TOKEN`** в окружении (Vercel → Account → Tokens).
 
 Стабильный URL без смены поддомена: **Cloudflare Tunnel** / VPS — см. §10 и таблицу ниже.
 

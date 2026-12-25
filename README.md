@@ -66,6 +66,24 @@ python run_local.py
 Windows — то же самое: `py -3 -m venv .venv`, `.venv\Scripts\activate`.
 Совсем простой вариант без бота — `deploy/windows/radio.ps1`.
 
+## Ноутбук + бот на Vercel (ежедневный режим)
+
+Бот и webhook живут на Vercel; **FFmpeg только на вашем ПК**. После перезагрузки ноутбука
+запустите **два процесса** и не закрывайте окна, пока нужен эфир:
+
+```bash
+# Терминал 1
+python -m streamer.worker
+
+# Терминал 2 (нужны vercel login + vercel link, см. DEPLOY.md §10.1)
+python scripts/localtunnel_vercel_watch.py
+```
+
+Второй скрипт поднимает **localtunnel**, обновляет `CONTROL_URL` в `.env` и на Vercel.
+**`run_local.py` в этом режиме не используйте** — только воркер + туннель.
+
+Подробная инструкция (Windows, RTMP, диагностика): **[DEPLOY.md](DEPLOY.md)** §10.1.
+
 ## Переменные окружения (.env)
 
 | Переменная | Где нужна | По умолчанию | Описание |
