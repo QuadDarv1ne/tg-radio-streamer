@@ -43,6 +43,8 @@ def test_build_args_image_mode(tmp_path) -> None:
         video_image=str(img),
     )
     assert "-loop" in args and "1:v" in args and "0:a" in args
+    vf_idx = args.index("-vf")
+    assert "scale=640:360" in args[vf_idx + 1]
 
 
 def test_needs_audio_transcode() -> None:

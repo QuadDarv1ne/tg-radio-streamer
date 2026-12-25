@@ -11,7 +11,7 @@ from .log_format import format_target_log
 from .metrics_format import format_metrics_summary
 from .presets import PRESET_SOURCES
 from .reply import BotReply
-from .station_select import stations_picker_text
+from .station_select import format_set_source_reply, source_url_for_arg, stations_picker_text
 from .stations import STATIONS
 from .status_format import format_status
 from .validation import check_name, check_rtmp
@@ -163,13 +163,10 @@ def handle_text_command(text: str, ctrl: SyncRemoteController | None) -> BotRepl
                 f"Примеры:\n{preset_lines}\n…\n\n"
                 "Прямой URL: <code>/source https://…</code>"
             )
-        url = PRESET_SOURCES.get(arg, (None, arg))[1]
+        url = source_url_for_arg(arg)
         c = require_controller(ctrl)
         st = c.set_source(url)
-        return BotReply(
-            f"📻 Источник: <code>{html.escape(url)}</code>\nИдущие стримы перезапущены.\n\n"
-            + format_status(st)
-        )
+        return BotReply(format_set_source_reply(arg, url, st))
 
     return BotReply(
         "Неизвестная команда. Доступны: /start, /help, /status, /targets, "

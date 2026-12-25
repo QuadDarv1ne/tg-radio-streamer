@@ -187,8 +187,6 @@ STATIONS: tuple[Station, ...] = (
     ),
 )
 
-STATION_BY_ID: dict[str, Station] = {s.id: s for s in STATIONS}
-
 _EXTRA_LEGACY: dict[str, Station] = {
     "paradise-128": Station(
         "paradise-128",
@@ -205,6 +203,9 @@ _EXTRA_LEGACY: dict[str, Station] = {
         RP_ART,
     ),
 }
+
+STATION_BY_ID: dict[str, Station] = {s.id: s for s in STATIONS}
+STATION_BY_ID.update(_EXTRA_LEGACY)
 
 
 def station_for_source(url: str) -> Station | None:

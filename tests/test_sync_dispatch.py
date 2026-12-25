@@ -55,3 +55,25 @@ def test_callback_stat_edits_message() -> None:
     assert action is not None
     assert action.edit_message_id == 7
     assert action.chat_id == 10
+
+
+def test_message_radio_opens_station_keyboard() -> None:
+    st = {
+        "source": "https://dfm.hostingradio.ru:8000/dfm128.mp3",
+        "video_mode": "image",
+        "worker_uptime": 0,
+        "targets": [],
+    }
+    ctrl = MagicMock(spec=SyncRemoteController)
+    ctrl.status.return_value = st
+    action = process_sync_update(
+        {"message": {"chat": {"id": 1}, "from": {"id": 1}, "text": "/radio"}},
+        ctrl,
+        {1},
+    )
+    assert action is not None
+    assert "Радиостанции" in action.reply.text
+    assert action.reply.reply_markup is not None
+    keys = [b["callback_data"] for row in action.reply.reply_markup["inline_keyboard"] for b in row]
+    assert any(k.startswith("r:s:") for k in keys)
+    assert "r:p:1" in keys

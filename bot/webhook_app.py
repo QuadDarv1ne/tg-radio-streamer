@@ -57,11 +57,18 @@ def create_webhook_app(cfg: BotConfig | None = None) -> FastAPI:
     async def telegram_webhook(request: Request) -> dict:
         if cfg.webhook_secret and request.headers.get("X-Telegram-Bot-Api-Secret-Token", "") != cfg.webhook_secret:
             raise HTTPException(status_code=401, detail="неверный секрет вебхука")
-        data = await request.json()
+        try:
+            data = await request.json()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("webhook: невалидный JSON: %s", exc)
+            return {"ok": True}
         bot = Bot(cfg.bot_token, default=DefaultBotProperties(parse_mode="HTML"))
         try:
             update = Update.model_validate(data, context={"bot": bot})
             await dp.feed_update(bot, update)
+        except Exception:
+            # 200, иначе Telegram бесконечно ретраит; ошибка уже в on_error / логах
+            log.exception("webhook: сбой обработки update_id=%s", data.get("update_id"))
         finally:
             await bot.session.close()
         return {"ok": True}

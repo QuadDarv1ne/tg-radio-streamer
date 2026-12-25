@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 
 import aiohttp
@@ -42,15 +43,34 @@ class Notifier:
 
     async def _send(self, text: str) -> None:
         url = f"https://api.telegram.org/bot{self.bot_token}/sendMessage"
+        plain = re.sub(r"</?b>", "", text)
+        plain = re.sub(r"<[^>]+>", "", plain)
+        payloads = (
+            {"text": text, "parse_mode": "HTML"},
+            {"text": plain},
+        )
         # одна сессия на все чаты: админов может быть несколько
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
             for chat_id in self.admin_ids:
                 try:
-                    async with session.post(
-                        url,
-                        json={"chat_id": chat_id, "text": text, "parse_mode": "HTML"},
-                    ) as resp:
-                        if resp.status != 200:
-                            log.warning("Уведомление в чат %s не доставлено: HTTP %s", chat_id, resp.status)
+                    delivered = False
+                    for body in payloads:
+                        async with session.post(url, json={"chat_id": chat_id, **body}) as resp:
+                            if resp.status == 200:
+                                delivered = True
+                                break
+                            detail = (await resp.text())[:160]
+                            log.warning(
+                                "Уведомление в чат %s: HTTP %s %s",
+                                chat_id,
+                                resp.status,
+                                detail,
+                            )
+                    if not delivered:
+                        log.warning(
+                            "Уведомление в chat_id=%s не доставлено. "
+                            "Проверьте ADMIN_IDS (нужен user id, не id группы) и /start у бота.",
+                            chat_id,
+                        )
                 except Exception:  # noqa: BLE001 — уведомления не должны ронять воркер
                     log.exception("Ошибка отправки уведомления в чат %s", chat_id)

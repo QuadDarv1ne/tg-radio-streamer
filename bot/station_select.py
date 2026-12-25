@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import html
 
+from .presets import PRESET_SOURCES
 from .stations import STATION_BY_ID, station_for_source
 from .status_format import format_status
 
@@ -35,5 +36,32 @@ def format_source_picked(station_id: str, status: dict) -> str:
     return (
         f"📻 Источник: <b>{html.escape(st.title)}</b> "
         f"(<code>{html.escape(station_id)}</code>){extra}\n\n"
+        + format_status(status)
+    )
+
+
+def source_url_for_arg(arg: str) -> str:
+    return PRESET_SOURCES.get(arg, (None, arg))[1]
+
+
+def station_id_for_source_arg(arg: str, url: str) -> str | None:
+    """Id для ответа после /source: пресет, алиас paradise или совпадение по URL."""
+    if arg in STATION_BY_ID:
+        return arg
+    if arg == "paradise":
+        return "rp_aac"
+    if arg in PRESET_SOURCES:
+        st = station_for_source(url)
+        return st.id if st else None
+    st = station_for_source(url)
+    return st.id if st else None
+
+
+def format_set_source_reply(arg: str, url: str, status: dict) -> str:
+    station_id = station_id_for_source_arg(arg, url)
+    if station_id and station_id in STATION_BY_ID:
+        return format_source_picked(station_id, status)
+    return (
+        f"📻 Источник: <code>{html.escape(url)}</code>\nИдущие стримы перезапущены.\n\n"
         + format_status(status)
     )

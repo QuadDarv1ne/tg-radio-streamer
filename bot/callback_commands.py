@@ -34,7 +34,10 @@ def handle_callback(data: str, ctrl: SyncRemoteController | None) -> BotReply:
             stations_keyboard(page=0, current_source=st.get("source", "")),
         )
     if data.startswith("r:p:"):
-        page = int(data[4:])
+        try:
+            page = int(data[4:])
+        except ValueError as e:
+            raise ControlSyncError("Некорректная страница списка станций") from e
         st = _status_dict(ctrl)
         return BotReply(
             stations_picker_text(st.get("source", ""), page),

@@ -1,7 +1,6 @@
 """Хендлеры бота: команды и инлайн-кнопки (aiogram 3)."""
 from __future__ import annotations
 
-import html
 import logging
 import os
 
@@ -26,7 +25,7 @@ from .log_format import format_target_log
 from .menu import BOT_MENU
 from .metrics_format import format_metrics_summary
 from .presets import PRESET_SOURCES
-from .station_select import format_source_picked, stations_picker_text
+from .station_select import format_set_source_reply, format_source_picked, source_url_for_arg, stations_picker_text
 from .stations import STATION_BY_ID, STATIONS
 from .status_format import format_status
 from .text_commands import HELP_TEXT
@@ -200,12 +199,9 @@ async def cmd_source(message: Message, command: CommandObject, controller: Contr
             "Прямой URL: <code>/source https://…</code>"
         )
         return
-    url = PRESET_SOURCES.get(arg, (None, arg))[1]
+    url = source_url_for_arg(arg)
     st = await controller.set_source(url)
-    # URL из аргумента может содержать & или < — без экранирования ломает HTML-разметку
-    await message.answer(
-        f"📻 Источник: <code>{html.escape(url)}</code>\nИдущие стримы перезапущены.\n\n" + format_status(st)
-    )
+    await message.answer(format_set_source_reply(arg, url, st))
 
 
 # ---------- инлайн-кнопки ----------
@@ -280,7 +276,10 @@ async def cb_stations_open(cb: CallbackQuery, controller: Controller) -> None:
 
 
 async def cb_stations_page(cb: CallbackQuery, controller: Controller) -> None:
-    page = int((cb.data or "r:p:0")[4:])
+    try:
+        page = int((cb.data or "r:p:0")[4:])
+    except ValueError:
+        page = 0
     st = await controller.status()
     if cb.message:
         await _edit_or_answer(

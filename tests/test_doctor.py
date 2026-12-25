@@ -25,10 +25,12 @@ def test_run_checks_token_ok(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("CONTROL_URL", "")
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.delenv("ADMIN_IDS", raising=False)
+    from bot.stations import STATIONS
+
     art = tmp_path / "art"
     art.mkdir()
-    for i in range(26):
-        (art / f"st{i}.jpg").write_bytes(b"\xff\xd8\xff" + b"x" * 20)
+    for st in STATIONS:
+        (art / f"{st.id}.jpg").write_bytes(b"\xff\xd8\xff" + b"x" * 20)
 
     body = json.dumps({"ok": True, "result": {"id": 1, "username": "bot"}}).encode()
 

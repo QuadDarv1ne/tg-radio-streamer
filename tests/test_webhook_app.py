@@ -48,6 +48,16 @@ def test_health_includes_worker_probe(monkeypatch) -> None:
     assert data["worker"]["running_streams"] == 2
 
 
+def test_webhook_invalid_json_still_ok(monkeypatch) -> None:
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:ABC")
+    monkeypatch.setenv("WEBHOOK_SECRET", "")
+    monkeypatch.setenv("CONTROL_URL", "")
+    c = TestClient(create_webhook_app(BotConfig()))
+    resp = c.post("/webhook", content=b"not json", headers={"Content-Type": "application/json"})
+    assert resp.status_code == 200
+    assert resp.json().get("ok") is True
+
+
 def test_webhook_rejects_bad_secret(client: TestClient, monkeypatch) -> None:
     monkeypatch.setenv("WEBHOOK_SECRET", "s3cret")
     cfg = BotConfig()
