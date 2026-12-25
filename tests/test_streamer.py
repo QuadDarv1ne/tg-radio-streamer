@@ -8,9 +8,14 @@ import streamer.worker as worker_mod
 from streamer.config import WorkerConfig
 from streamer.ffmpeg import build_args, needs_audio_transcode
 from streamer.targets import TargetStore, parse_seed
-from streamer.worker import FFmpegProcess, StreamerWorker, mask_url
+from streamer.worker import FFmpegProcess, StreamerWorker, mask_url, rtmp_publisher_match_key
 
 # ---------- ffmpeg: аргументы ----------
+
+
+def test_rtmp_publisher_match_key() -> None:
+    assert rtmp_publisher_match_key("rtmps://dc4-1.rtmp.t.me/s/2420223303:secret") == "2420223303"
+    assert rtmp_publisher_match_key("rtmp://host/live/key") == ""
 
 
 def test_build_args_audio_copy() -> None:
@@ -44,7 +49,11 @@ def test_build_args_image_mode(tmp_path) -> None:
     )
     assert "-loop" in args and "1:v" in args and "0:a" in args
     vf_idx = args.index("-vf")
-    assert "scale=640:360" in args[vf_idx + 1]
+    vf = args[vf_idx + 1]
+    assert "scale=640:360" in vf
+    assert "format=yuv420p" in vf
+    assert args[args.index("-color_range") + 1] == "2"
+    assert args[args.index("-profile:v") + 1] == "baseline"
 
 
 def test_needs_audio_transcode() -> None:

@@ -10,7 +10,7 @@ _ROOT = Path(__file__).resolve().parents[2]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from bot.config import split_ids  # noqa: E402
+from bot.config import BotConfig, split_ids  # noqa: E402
 from bot.control_sync import SyncRemoteController  # noqa: E402
 from bot.sync_dispatch import SyncUpdateAction, process_sync_update  # noqa: E402
 from bot.tg_api_sync import answer_callback, edit_reply, ensure_bot_menu, send_reply  # noqa: E402
@@ -24,7 +24,8 @@ CONTROL_TOKEN = os.getenv("CONTROL_TOKEN", "").strip()
 def _make_controller() -> SyncRemoteController | None:
     if not CONTROL_URL:
         return None
-    return SyncRemoteController(CONTROL_URL, CONTROL_TOKEN)
+    cfg = BotConfig()
+    return SyncRemoteController(CONTROL_URL, CONTROL_TOKEN, timeout=cfg.control_timeout)
 
 
 def _apply_action(action: SyncUpdateAction) -> None:

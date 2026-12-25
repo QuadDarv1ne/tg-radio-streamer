@@ -40,7 +40,7 @@ def create_webhook_app(cfg: BotConfig | None = None) -> FastAPI:
                     cfg.control_token,
                     expect_running=False,
                     strict_health=False,
-                    timeout=5.0,
+                    timeout=min(cfg.control_timeout, 25.0),
                 )
                 payload["worker"] = {
                     "ok": result.ok,

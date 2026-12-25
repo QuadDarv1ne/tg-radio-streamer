@@ -45,12 +45,21 @@ def build_args(
 
     if video_mode in ("black", "image"):
         # 1:v — видеодорожка (color/картинка), 0:a — радио
+        try:
+            fps_n = max(1, int(float(video_fps)))
+        except ValueError:
+            fps_n = 10
+        gop = max(fps_n * 2, 10)
+
         vfilters: list[str] = []
         if video_mode == "image":
             w, h = video_size.lower().split("x", 1)
+            # JPEG часто yuvj444p (full range) — без format=yuv420p Telegram может не
+            # показывать картинку и FFmpeg ругается на deprecated pixel format.
             vfilters.append(
-                f"scale={w}:{h}:force_original_aspect_ratio=increase,"
+                f"scale={w}:{h}:force_original_aspect_ratio=increase:in_range=jpeg:out_range=tv,"
                 f"crop={w}:{h},"
+                f"format=yuv420p,"
                 f"setsar=1"
             )
         args += [
@@ -58,9 +67,15 @@ def build_args(
             "-map", "0:a",
             *([] if not vfilters else ["-vf", ",".join(vfilters)]),
             "-c:v", "libx264",
+            "-profile:v", "baseline",
             "-preset", "ultrafast",
             "-tune", "stillimage",
             "-pix_fmt", "yuv420p",
+            "-color_range", "2",
+            "-g", str(gop),
+            "-keyint_min", str(gop),
+            "-sc_threshold", "0",
+            "-r", str(fps_n),
             "-b:v", video_bitrate,
         ]
     else:

@@ -9,6 +9,7 @@ import asyncio
 import logging
 import os
 import re
+import subprocess
 import time
 from typing import Any
 
@@ -33,8 +34,55 @@ log = logging.getLogger("streamer")
 
 NAME_RE = re.compile(r"^[a-zA-Z0-9_-]{1,32}$")
 RTMP_RE = re.compile(r"^rtmps?://", re.IGNORECASE)
+RTMP_CHAT_ID_RE = re.compile(r"/s/(\d+):")
 HTTP_RE = re.compile(r"^https?://", re.IGNORECASE)
 WATCHDOG_INTERVAL = 5.0  # сек между проверками процессов
+
+
+def rtmp_publisher_match_key(url: str) -> str:
+    """Публичный id эфира в URL Telegram RTMP (для поиска лишних ffmpeg на Windows)."""
+    m = RTMP_CHAT_ID_RE.search(url)
+    return m.group(1) if m else ""
+
+
+def kill_process_tree(pid: int) -> None:
+    if pid <= 0:
+        return
+    if os.name == "nt":
+        subprocess.run(
+            ["taskkill", "/F", "/T", "/PID", str(pid)],
+            capture_output=True,
+            check=False,
+        )
+        return
+    try:
+        os.kill(pid, 15)
+    except OSError:
+        pass
+
+
+def kill_orphan_ffmpeg_publishers(rtmp_url: str) -> None:
+    """Снять «зомби»-ffmpeg после scoop-shim: воркер видит exit, процесс ещё стримит."""
+    if os.name != "nt":
+        return
+    key = rtmp_publisher_match_key(rtmp_url)
+    if not key:
+        return
+    ps = (
+        "Get-CimInstance Win32_Process -Filter \"Name='ffmpeg.exe'\" | "
+        f"Where-Object {{ $_.CommandLine -like '*{key}*' }} | "
+        "ForEach-Object { $_.ProcessId }"
+    )
+    out = subprocess.run(
+        ["powershell", "-NoProfile", "-Command", ps],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    for line in out.stdout.splitlines():
+        line = line.strip()
+        if line.isdigit():
+            kill_process_tree(int(line))
 
 
 def mask_url(url: str) -> str:
@@ -66,6 +114,7 @@ class FFmpegProcess:
         self.stop_requested = False
         self.crashed = False
         self._log_fh = None
+        self.spawn_pid: int | None = None
 
     async def spawn(self) -> None:
         self.stop_requested = False
@@ -84,6 +133,7 @@ class FFmpegProcess:
             self._log_fh = None
             raise
         self.started_at = time.monotonic()
+        self.spawn_pid = self.proc.pid if self.proc else None
 
     @property
     def last_error(self) -> str:
@@ -121,6 +171,8 @@ class FFmpegProcess:
         except TimeoutError:
             self.proc.kill()
             await self.proc.wait()
+        if self.spawn_pid:
+            kill_process_tree(self.spawn_pid)
         log.info("[%s] ffmpeg остановлен", self.name)
 
     def cleanup(self) -> None:
@@ -243,7 +295,12 @@ class StreamerWorker:
         if old:
             if old.is_running():
                 await old.stop()
+            elif getattr(old, "spawn_pid", None):
+                kill_process_tree(old.spawn_pid)
             old.cleanup()
+        # scoop-shim на Windows: «мёртвый» asyncio-процесс, живой ffmpeg — дубли ломают картинку в Telegram
+        if not (old and old.is_running()):
+            kill_orphan_ffmpeg_publishers(target.url)
         video_mode, video_image, _cover_id = resolve_video_cover(
             self.source,
             self.cfg.data_dir,

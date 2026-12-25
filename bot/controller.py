@@ -127,7 +127,12 @@ class RemoteController(Controller):
                         detail = text
                     raise ControllerError(f"воркер ответил {resp.status}: {str(detail)[:200]}")
         except (TimeoutError, aiohttp.ClientError) as exc:
-            raise ControllerError(f"воркер недоступен ({url}): {exc.__class__.__name__}") from exc
+            hint = ""
+            if isinstance(exc, TimeoutError) and method != "GET":
+                hint = " Запрос мог всё же выполниться — проверьте /status."
+            raise ControllerError(
+                f"воркер недоступен ({url}): {exc.__class__.__name__}.{hint}"
+            ) from exc
 
     async def status(self) -> dict[str, Any]:
         return await self._request("GET", "/status")
@@ -203,4 +208,4 @@ def make_controller(cfg) -> Controller:
     if not cfg.control_url:
         log.warning("CONTROL_URL не задан — бот работает без воркера (OfflineController)")
         return OfflineController()
-    return RemoteController(cfg.control_url, cfg.control_token)
+    return RemoteController(cfg.control_url, cfg.control_token, timeout=cfg.control_timeout)

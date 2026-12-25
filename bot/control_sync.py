@@ -43,7 +43,8 @@ class SyncRemoteController:
         except urllib.error.URLError as exc:
             raise ControlSyncError(f"воркер недоступен ({url}): {exc.reason}") from exc
         except TimeoutError as exc:
-            raise ControlSyncError(f"воркер недоступен ({url}): таймаут") from exc
+            hint = " Запрос мог всё же выполниться — проверьте /status." if method != "GET" else ""
+            raise ControlSyncError(f"воркер недоступен ({url}): таймаут.{hint}") from exc
         if not text:
             return {}
         try:

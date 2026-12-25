@@ -4,7 +4,7 @@ from __future__ import annotations
 import html
 from typing import Any
 
-from .stations import STATION_BY_ID, station_for_source
+from .stations import STATION_BY_ID, station_for_source, station_label
 
 VIDEO_MODE_TITLE = {
     "black": "чёрный кадр",
@@ -49,9 +49,14 @@ def format_status(st: dict[str, Any]) -> str:
         [
             f"Видео: {video_line}",
             f"Воркер работает: {fmt_duration(st.get('worker_uptime', 0))}",
-            "",
         ]
     )
+    if station:
+        lines.append(
+            "Название эфира в Telegram (вручную при старте RTMP): "
+            f"<b>{html.escape(station_label(station))}</b>"
+        )
+    lines.append("")
     targets: list[dict[str, Any]] = st.get("targets", [])
     if not targets:
         lines.append("Целей нет. Добавьте: <code>/add имя rtmps://…</code>")

@@ -4,6 +4,8 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 
+from .control_http import default_control_timeout
+
 try:
     from dotenv import load_dotenv
 
@@ -33,6 +35,12 @@ class BotConfig:
     # Пусто — допустимо только для локального режима run_local.py.
     control_url: str = field(default_factory=lambda: os.getenv("CONTROL_URL", ""))
     control_token: str = field(default_factory=lambda: os.getenv("CONTROL_TOKEN", ""))
+    control_timeout: float = field(
+        default_factory=lambda: default_control_timeout(
+            os.getenv("CONTROL_URL", ""),
+            os.getenv("CONTROL_TIMEOUT"),
+        )
+    )
     # Секрет вебхука: Telegram шлёт его в заголовке X-Telegram-Bot-Api-Secret-Token.
     webhook_secret: str = field(default_factory=lambda: os.getenv("WEBHOOK_SECRET", ""))
 
