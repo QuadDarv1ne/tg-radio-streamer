@@ -6,6 +6,8 @@ import urllib.error
 import urllib.request
 from typing import Any
 
+from .control_http import control_request_headers
+
 
 class ControlSyncError(Exception):
     """Ошибка управления стримером; текст можно показать пользователю."""
@@ -20,9 +22,8 @@ class SyncRemoteController:
         self._timeout = timeout
 
     def _headers(self) -> dict[str, str]:
-        headers = {"Content-Type": "application/json", "Accept": "application/json"}
-        if self._token:
-            headers["X-Control-Token"] = self._token
+        headers = control_request_headers(self._base, self._token)
+        headers["Content-Type"] = "application/json"
         return headers
 
     def _request(self, method: str, path: str, body: dict | None = None) -> dict[str, Any]:

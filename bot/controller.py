@@ -12,6 +12,7 @@ from typing import Any
 
 import aiohttp
 
+from .control_http import control_request_headers
 from .text_commands import OFFLINE_MESSAGE
 
 log = logging.getLogger(__name__)
@@ -100,7 +101,7 @@ class RemoteController(Controller):
 
     def __init__(self, base_url: str, token: str = "", timeout: float = 10.0) -> None:
         self._base = base_url.rstrip("/")
-        self._headers = {"X-Control-Token": token} if token else {}
+        self._headers = control_request_headers(base_url, token)
         self._timeout = aiohttp.ClientTimeout(total=timeout)
 
     async def _request(self, method: str, path: str, body: dict | None = None) -> dict[str, Any]:

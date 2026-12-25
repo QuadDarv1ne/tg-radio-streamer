@@ -17,12 +17,13 @@ import sys
 
 from aiogram import Bot
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # корень проекта
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, _ROOT)
 
-try:  # подхватываем .env, если он есть рядом с проектом
+try:  # подхватываем .env из корня репозитория
     from dotenv import load_dotenv
 
-    load_dotenv()
+    load_dotenv(os.path.join(_ROOT, ".env"))
 except ImportError:  # pragma: no cover
     pass
 

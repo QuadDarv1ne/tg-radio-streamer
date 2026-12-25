@@ -7,6 +7,8 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Any
 
+from .control_http import control_request_headers
+
 
 @dataclass(frozen=True)
 class MonitorResult:
@@ -18,10 +20,9 @@ class MonitorResult:
 
 def fetch_worker_json(base_url: str, path: str, token: str = "", *, timeout: float = 15.0) -> dict[str, Any]:
     url = base_url.rstrip("/") + path
-    headers = {"Accept": "application/json"}
-    if token:
-        headers["X-Control-Token"] = token
-    req = urllib.request.Request(url, headers=headers, method="GET")
+    req = urllib.request.Request(
+        url, headers=control_request_headers(base_url, token), method="GET"
+    )
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             body = resp.read().decode("utf-8", errors="replace")

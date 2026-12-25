@@ -29,6 +29,9 @@ def _public_control_url() -> str:
     url = (os.getenv("CONTROL_URL") or "").strip()
     if url and "127.0.0.1" not in url and "localhost" not in url:
         return url
+    tunnel = (os.getenv("CONTROL_TUNNEL_URL") or "").strip()
+    if tunnel:
+        return tunnel
     return "http://194.156.98.164:8080"
 
 

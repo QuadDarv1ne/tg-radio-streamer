@@ -19,6 +19,14 @@ def _load_check_worker():
     return mod
 
 
+def test_control_http_loca_lt_bypass_header() -> None:
+    from bot.control_http import control_request_headers
+
+    headers = control_request_headers("https://foo.loca.lt", "secret")
+    assert headers["Bypass-Tunnel-Reminder"] == "true"
+    assert headers["X-Control-Token"] == "secret"
+
+
 def test_check_worker_health_ok() -> None:
     payload = {"ok": True, "running_streams": 1, "targets_total": 2}
     body = json.dumps(payload).encode()
