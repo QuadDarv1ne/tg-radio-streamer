@@ -22,10 +22,11 @@ def stations_picker_text(current_source: str = "", page: int = 0) -> str:
     cur = station_for_source(current_source)
     cur_line = f"Сейчас: <b>{html.escape(cur.title)}</b>\n\n" if cur else "Выберите станцию для эфира:\n\n"
     return (
-        "📻 <b>Радиостанции</b>\n"
+        "📻 <b>Радиостанции</b> (проверенный каталог)\n"
         f"{cur_line}"
-        f"Страница {page + 1}. Нажмите станцию — поток на стриме сменится, "
-        "идущие цели перезапустятся с новым источником."
+        f"Страница {page + 1}. Вверху — HQ AAC (Radio Paradise). "
+        "Перед эфиром поток проверяется; битые ссылки не включатся.\n"
+        "Нажмите станцию — идущие цели перезапустятся с новым источником."
     )
 
 
@@ -41,7 +42,13 @@ def format_source_picked(station_id: str, status: dict) -> str:
 
 
 def source_url_for_arg(arg: str) -> str:
-    return PRESET_SOURCES.get(arg, (None, arg))[1]
+    from .retunefm import is_retunefm_station_page, resolve_retunefm_page
+
+    key = (arg or "").strip()
+    if is_retunefm_station_page(key):
+        stream, _ = resolve_retunefm_page(key)
+        return stream
+    return PRESET_SOURCES.get(key, (None, key))[1]
 
 
 def station_id_for_source_arg(arg: str, url: str) -> str | None:

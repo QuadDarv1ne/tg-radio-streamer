@@ -22,6 +22,9 @@ watch:
 doctor:
 	$(PYTHON) scripts/doctor.py
 
+probe-stations:
+	$(PYTHON) scripts/probe_stations.py
+
 art:
 	$(PYTHON) scripts/sync_bundled_art.py
 	$(PYTHON) scripts/fetch_station_art.py --skip-existing

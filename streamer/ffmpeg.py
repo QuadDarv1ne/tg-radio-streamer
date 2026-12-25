@@ -5,24 +5,41 @@ VIDEO_MODES = ("black", "image", "none")
 
 
 def needs_audio_transcode(source_url: str) -> bool:
-    """FLV-контейнер официально поддерживает AAC/MP3; FLAC придётся перекодировать.
+    """Нужен AAC в FLV: Telegram RTMP не воспроизводит MP3/FLAC при -c:a copy.
 
-    Учитывает и «.../flac» (Radio Paradise), и обычные «.../*.flac» ссылки.
+    AAC-источники (Radio Paradise и т.п.) копируем без перекодирования.
     """
     path = source_url.split("?", 1)[0].lower()
     last = path.rsplit("/", 1)[-1]
-    return last == "flac" or last.endswith(".flac")
+    if last == "flac" or last.endswith(".flac"):
+        return True
+    if ".mp3" in last or last.endswith("mp3"):
+        return True
+    if last.endswith(".aacp"):
+        return True
+    if "aac" in path or last.endswith(".m4a"):
+        return False
+    return False
+
+
+def _tee_output_specs(target_urls: list[str]) -> str:
+    """Спецификация muxer tee: один encode → несколько RTMP."""
+    return "|".join(f"[f=flv:onfail=ignore]{url}" for url in target_urls)
 
 
 def build_args(
     *,
     source_url: str,
-    target_url: str,
+    target_url: str = "",
+    tee_urls: list[str] | None = None,
     video_mode: str = "black",
     video_image: str = "",
+    video_image_prescaled: bool = False,
     video_size: str = "640x360",
     video_fps: str = "10",
     video_bitrate: str = "80k",
+    audio_aac_bitrate: str = "128k",
+    ffmpeg_threads: int = 0,
 ) -> list[str]:
     """Аргументы ffmpeg для одной цели.
 
@@ -33,7 +50,18 @@ def build_args(
       держит соединение, когда в потоке есть видеодорожка (тот же приём,
       что и в исправленном radio.ps1: https вместо http + видеодорожка).
     """
-    args = ["-hide_banner", "-loglevel", "warning", "-re"]
+    if tee_urls:
+        if target_url:
+            raise ValueError("Укажите либо target_url, либо tee_urls")
+        if len(tee_urls) < 2:
+            raise ValueError("tee_urls нужен минимум из двух адресов")
+    elif not target_url:
+        raise ValueError("Нужен target_url или tee_urls")
+
+    args = ["-hide_banner", "-loglevel", "warning"]
+    if ffmpeg_threads > 0:
+        args += ["-threads", str(ffmpeg_threads)]
+    args += ["-re"]
     if source_url.startswith(("http://", "https://")):
         args += ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"]
     args += ["-i", source_url]
@@ -54,16 +82,18 @@ def build_args(
 
         vfilters: list[str] = []
         if video_mode == "image":
-            w, h = video_size.lower().split("x", 1)
-            # JPEG часто yuvj444p (full range). realtime — синхрон с -re на радио, иначе
-            # FLV-таймстампы уезжают и клиент Telegram показывает чёрный экран.
-            vfilters.append(
-                f"realtime,"
-                f"format=yuv420p,"
-                f"scale={w}:{h}:force_original_aspect_ratio=increase,"
-                f"crop={w}:{h},"
-                f"setsar=1"
-            )
+            # JPEG часто yuvj444p (full range). realtime — синхрон с -re на радио.
+            if video_image_prescaled:
+                vfilters.append("realtime,format=yuv420p,setsar=1")
+            else:
+                w, h = video_size.lower().split("x", 1)
+                vfilters.append(
+                    f"realtime,"
+                    f"format=yuv420p,"
+                    f"scale={w}:{h}:flags=fast_bilinear:force_original_aspect_ratio=increase,"
+                    f"crop={w}:{h},"
+                    f"setsar=1"
+                )
         args += [
             "-map", "1:v",
             "-map", "0:a",
@@ -84,9 +114,21 @@ def build_args(
         args += ["-map", "0:a"]
 
     if needs_audio_transcode(source_url):
-        args += ["-c:a", "aac", "-b:a", "256k"]
+        # MP3/FLAC: явный AAC + подравнивание pts — иначе Telegram часто без звука.
+        args += [
+            "-af", "aresample=async=1:first_pts=0",
+            "-c:a", "aac",
+            "-b:a", audio_aac_bitrate,
+            "-ac", "2",
+            "-ar", "44100",
+        ]
     else:
         args += ["-c:a", "copy"]
 
-    args += ["-f", "flv", target_url]
+    args += ["-flvflags", "no_duration_filesize"]
+
+    if tee_urls:
+        args += ["-f", "tee", _tee_output_specs(tee_urls)]
+    else:
+        args += ["-f", "flv", target_url]
     return args

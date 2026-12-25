@@ -2,8 +2,52 @@
 from __future__ import annotations
 
 import os
+import subprocess
 
 from bot.stations import station_for_source
+
+
+def _ffprobe_bin(ffmpeg_bin: str) -> str:
+    directory, base = os.path.split(ffmpeg_bin)
+    stem, ext = os.path.splitext(base)
+    if stem.lower() == "ffmpeg":
+        candidate = os.path.join(directory, f"ffprobe{ext}") if directory else f"ffprobe{ext}"
+        if os.path.isfile(candidate):
+            return candidate
+    return "ffprobe"
+
+
+def probe_image_size(ffmpeg_bin: str, path: str) -> tuple[int, int] | None:
+    """Размер JPEG/PNG через ffprobe (для пропуска scale, если совпадает с VIDEO_SIZE)."""
+    probe = _ffprobe_bin(ffmpeg_bin)
+    try:
+        out = subprocess.run(
+            [
+                probe,
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=width,height",
+                "-of",
+                "csv=p=0",
+                path,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if out.returncode != 0:
+        return None
+    line = (out.stdout or "").strip().splitlines()[0]
+    parts = line.split(",")
+    if len(parts) != 2:
+        return None
+    return int(parts[0]), int(parts[1])
 
 
 def _preferred_station_id(data_dir: str, source_url: str) -> str:

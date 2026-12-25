@@ -62,8 +62,46 @@ def test_needs_audio_transcode() -> None:
     assert needs_audio_transcode("https://stream.radioparadise.com/flac")
     assert needs_audio_transcode("https://x/y.flac")
     assert needs_audio_transcode("https://x/flac?token=1")
+    assert needs_audio_transcode("https://europaplus.hostingradio.ru:8014/europaplus320.mp3")
+    assert needs_audio_transcode("https://ice1.somafm.com/groovesalad-128-mp3")
     assert not needs_audio_transcode("https://x/aac-320")
     assert not needs_audio_transcode("https://x/stream")
+
+
+def test_build_args_mp3_transcodes_to_aac() -> None:
+    args = build_args(
+        source_url="https://europaplus.hostingradio.ru:8014/europaplus320.mp3",
+        target_url="rtmps://x/y:KEY",
+    )
+    assert args[args.index("-c:a") + 1] == "aac"
+    assert args[args.index("-b:a") + 1] == "128k"
+    assert args[args.index("-ar") + 1] == "44100"
+    assert "aresample=async=1" in args[args.index("-af") + 1]
+
+
+def test_build_args_image_prescaled_skips_scale(tmp_path) -> None:
+    img = tmp_path / "cover.jpg"
+    img.write_bytes(b"x")
+    args = build_args(
+        source_url="https://x/aac",
+        target_url="rtmp://x",
+        video_mode="image",
+        video_image=str(img),
+        video_image_prescaled=True,
+    )
+    vf = args[args.index("-vf") + 1]
+    assert "scale=" not in vf
+    assert "realtime" in vf
+
+
+def test_build_args_tee_fanout() -> None:
+    args = build_args(
+        source_url="https://stream.radioparadise.com/aac-320",
+        tee_urls=["rtmps://a/x:1", "rtmps://b/y:2"],
+    )
+    assert args[-2] == "tee"
+    assert "onfail=ignore" in args[-1]
+    assert "rtmps://a/x:1" in args[-1] and "rtmps://b/y:2" in args[-1]
 
 
 # ---------- маскирование ключа ----------
@@ -161,6 +199,9 @@ class FakeProc:
         self.stop_requested = True
         self.running = False
 
+    async def release(self) -> None:
+        self.cleanup()
+
     def cleanup(self) -> None:
         pass
 
@@ -247,6 +288,11 @@ def test_start_does_not_restart_running_target(tmp_path, monkeypatch) -> None:
 def test_source_persists_across_worker_restart(tmp_path, monkeypatch) -> None:
     """Источник, выбранный через /source, переживает перезапуск воркера."""
     monkeypatch.setattr(worker_mod, "FFmpegProcess", FakeProc)
+    monkeypatch.setattr(
+        worker_mod,
+        "probe_radio_url",
+        lambda url, **kw: (True, "audio/aac"),
+    )
     worker = _make_worker(tmp_path, auto_start=False)
     asyncio.run(worker.set_source("https://stream.example/aac?token=1&x=2"))
     assert worker.source == "https://stream.example/aac?token=1&x=2"

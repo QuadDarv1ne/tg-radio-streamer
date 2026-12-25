@@ -35,6 +35,15 @@ class WorkerConfig:
     video_fps: str = field(default_factory=lambda: os.getenv("VIDEO_FPS", "10"))
     video_bitrate: str = field(default_factory=lambda: os.getenv("VIDEO_BITRATE", "80k"))
 
+    # AAC при перекодировании MP3/FLAC: 128k достаточно для Telegram и легче для CPU.
+    audio_aac_bitrate: str = field(default_factory=lambda: os.getenv("AUDIO_AAC_BITRATE", "128k"))
+    # Лимит потоков libx264/aac на процесс (0 — авто ffmpeg).
+    ffmpeg_threads: int = field(default_factory=lambda: int(os.getenv("FFMPEG_THREADS", "0")))
+    # Один ffmpeg на все включённые цели (tee): ~2× меньше CPU при двух эфирах.
+    ffmpeg_fanout: bool = field(
+        default_factory=lambda: os.getenv("FFMPEG_FANOUT", "1").lower() in ("1", "true", "yes", "on")
+    )
+
     ffmpeg_bin: str = field(default_factory=lambda: os.getenv("FFMPEG_BIN", "ffmpeg"))
 
     # Каталог для targets.json: переживает перезапуски, в Docker монтируется volume.

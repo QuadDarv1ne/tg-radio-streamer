@@ -31,5 +31,5 @@ def test_display_order_favorites_first() -> None:
 
 
 def test_catalog_index_roundtrip() -> None:
-    assert catalog_index("dfm") == 14
+    assert catalog_index("dfm") == 17
     assert STATIONS[catalog_index("dfm")].id == "dfm"

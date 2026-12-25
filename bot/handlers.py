@@ -26,7 +26,7 @@ from .menu import BOT_MENU
 from .metrics_format import format_metrics_summary
 from .presets import PRESET_SOURCES
 from .station_select import format_set_source_reply, format_source_picked, source_url_for_arg, stations_picker_text
-from .stations import STATION_BY_ID, STATIONS
+from .stations import STATION_BY_ID, effective_catalog_stations
 from .status_format import format_status
 from .text_commands import HELP_TEXT
 from .validation import check_name, check_rtmp
@@ -191,7 +191,7 @@ async def cmd_radio(message: Message, controller: Controller) -> None:
 async def cmd_source(message: Message, command: CommandObject, controller: Controller) -> None:
     arg = (command.args or "").strip()
     if not arg:
-        preset_lines = "\n".join(f"• <code>{s.id}</code> — {s.title}" for s in STATIONS[:8])
+        preset_lines = "\n".join(f"• <code>{s.id}</code> — {s.title}" for s in effective_catalog_stations()[:8])
         await message.answer(
             f"📻 Каталог из {len(PRESET_SOURCES)} пресетов. "
             "Удобнее: <code>/radio</code> или кнопка «Радиостанции».\n\n"
@@ -296,6 +296,14 @@ async def cb_station_pick(cb: CallbackQuery, controller: Controller) -> None:
         await cb.answer("Неизвестная станция", show_alert=True)
         return
     picked = STATION_BY_ID[station_id]
+    if not picked.catalog:
+        await cb.answer("Станция временно недоступна в каталоге", show_alert=True)
+        return
+    from .station_health import load_health, station_visible_in_catalog
+
+    if not station_visible_in_catalog(station_id, load_health(os.getenv("DATA_DIR", "data"))):
+        await cb.answer("Поток недоступен (последняя проверка). Выберите другую станцию.", show_alert=True)
+        return
     status = await controller.set_source(picked.url)
     if cb.message:
         await _edit_or_answer(cb.message, format_source_picked(station_id, status), main_keyboard())

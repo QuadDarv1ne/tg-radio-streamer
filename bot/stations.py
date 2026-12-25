@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 
 
@@ -14,29 +15,78 @@ class Station:
     genre: str
     url: str
     artwork_url: str = ""
+    # Показывать в боте и рекомендовать для 24/7 (проверенный CDN, стабильный HTTPS).
+    catalog: bool = True
+    # AAC в потоке — без перекодирования MP3→AAC на воркере (лучше для Telegram).
+    native_aac: bool = False
 
 
 # Источники логотипов/обложек (scripts/fetch_station_art.py → data/art/<id>.jpg).
 RP_ART = "https://upload.wikimedia.org/wikipedia/en/8/8e/Radio_Paradise_logo.png"
 
 # Потоки проверены на https где возможно (Windows/ffmpeg чаще стабилен с TLS).
+# Каталог: сверху HQ AAC (Radio Paradise, SomaFM), затем проверенные MP3-станции РФ.
 STATIONS: tuple[Station, ...] = (
-    Station("rp_main", "Radio Paradise · Main Mix", "микс", "https://stream.radioparadise.com/aac-320", RP_ART),
     Station(
-        "rp_mellow",
-        "Radio Paradise · Mellow Mix",
-        "спокойная",
-        "https://stream.radioparadise.com/mellow-128",
+        "rp_main",
+        "Radio Paradise · Main Mix",
+        "микс · HQ AAC",
+        "https://stream.radioparadise.com/aac-320",
         RP_ART,
+        native_aac=True,
     ),
-    Station("rp_rock", "Radio Paradise · Rock Mix", "рок", "https://stream.radioparadise.com/rock-128", RP_ART),
-    Station("rp_global", "Radio Paradise · Global Mix", "мир", "https://stream.radioparadise.com/global-128", RP_ART),
     Station(
         "rp_aac",
         "Radio Paradise · AAC 320",
         "высокое качество",
         "https://stream.radioparadise.com/aac-320",
         RP_ART,
+        native_aac=True,
+    ),
+    Station(
+        "rp_mellow",
+        "Radio Paradise · Mellow Mix",
+        "спокойная · AAC",
+        "https://stream.radioparadise.com/mellow-128",
+        RP_ART,
+        native_aac=True,
+    ),
+    Station(
+        "rp_rock",
+        "Radio Paradise · Rock Mix",
+        "рок · AAC",
+        "https://stream.radioparadise.com/rock-128",
+        RP_ART,
+        native_aac=True,
+    ),
+    Station(
+        "rp_global",
+        "Radio Paradise · Global Mix",
+        "мир · AAC",
+        "https://stream.radioparadise.com/global-128",
+        RP_ART,
+        native_aac=True,
+    ),
+    Station(
+        "soma_groovesalad",
+        "SomaFM · Groove Salad",
+        "чилл / эмбиент",
+        "https://ice1.somafm.com/groovesalad-128-mp3",
+        "https://somafm.com/img3/groovesalad-400.jpg",
+    ),
+    Station(
+        "soma_indiepop",
+        "SomaFM · Indie Pop",
+        "инди",
+        "https://ice1.somafm.com/indiepop-128-mp3",
+        "https://somafm.com/img3/indiepop-400.jpg",
+    ),
+    Station(
+        "soma_dronezone",
+        "SomaFM · Drone Zone",
+        "чилл / эмбиент",
+        "https://ice1.somafm.com/dronezone-128-mp3",
+        "https://somafm.com/img3/dronezone-400.jpg",
     ),
     Station(
         "evropa_plus",
@@ -51,6 +101,7 @@ STATIONS: tuple[Station, ...] = (
         "русская эстрада",
         "https://avtoradio.hostingradio.ru:8000/avtoradio128.mp3",
         "https://www.avtoradio.ru/favicon.ico",
+        catalog=False,
     ),
     Station(
         "romantika",
@@ -130,27 +181,6 @@ STATIONS: tuple[Station, ...] = (
         "https://montecarlo.ru/favicon.ico",
     ),
     Station(
-        "soma_groovesalad",
-        "SomaFM · Groove Salad",
-        "чилл / эмбиент",
-        "https://ice1.somafm.com/groovesalad-128-mp3",
-        "https://somafm.com/img3/groovesalad-400.jpg",
-    ),
-    Station(
-        "soma_indiepop",
-        "SomaFM · Indie Pop",
-        "инди",
-        "https://ice1.somafm.com/indiepop-128-mp3",
-        "https://somafm.com/img3/indiepop-400.jpg",
-    ),
-    Station(
-        "soma_dronezone",
-        "SomaFM · Drone Zone",
-        "чилл / эмбиент",
-        "https://ice1.somafm.com/dronezone-128-mp3",
-        "https://somafm.com/img3/dronezone-400.jpg",
-    ),
-    Station(
         "nashe",
         "Наше Радио",
         "рок",
@@ -206,6 +236,21 @@ _EXTRA_LEGACY: dict[str, Station] = {
 
 STATION_BY_ID: dict[str, Station] = {s.id: s for s in STATIONS}
 STATION_BY_ID.update(_EXTRA_LEGACY)
+
+
+def catalog_stations() -> tuple[Station, ...]:
+    """Станции для бота: catalog=True, без учёта smoke-test (см. effective_catalog_stations)."""
+    return tuple(s for s in STATIONS if s.catalog)
+
+
+def effective_catalog_stations(*, data_dir: str | None = None) -> tuple[Station, ...]:
+    from .station_health import effective_catalog_stations as _effective
+
+    return _effective(data_dir=data_dir or os.getenv("DATA_DIR", "data"))
+
+
+def default_station() -> Station:
+    return STATION_BY_ID["rp_main"]
 
 
 def station_for_source(url: str) -> Station | None:

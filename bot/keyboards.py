@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from .station_select import short_station_title
-from .stations import STATIONS, station_for_source
+from .stations import effective_catalog_stations, station_for_source
 
 STATIONS_PER_PAGE = 6
 
@@ -26,11 +26,12 @@ def main_keyboard() -> dict[str, Any]:
 
 def stations_keyboard(*, page: int = 0, current_source: str = "") -> dict[str, Any]:
     """Список станций с пагинацией; r:s:<id> — выбор, r:p:<n> — страница."""
-    total = len(STATIONS)
+    stations = effective_catalog_stations()
+    total = len(stations)
     pages = max(1, (total + STATIONS_PER_PAGE - 1) // STATIONS_PER_PAGE)
     page = max(0, min(page, pages - 1))
     start = page * STATIONS_PER_PAGE
-    chunk = STATIONS[start : start + STATIONS_PER_PAGE]
+    chunk = stations[start : start + STATIONS_PER_PAGE]
     current = station_for_source(current_source or "")
     cur_id = current.id if current else ""
 

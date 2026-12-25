@@ -17,6 +17,7 @@ from aiogram.client.default import DefaultBotProperties
 from bot.config import BotConfig
 from bot.controller import LocalController
 from bot.handlers import build_dispatcher, register_bot_menu
+from streamer.asyncio_util import install_windows_asyncio_log_filter
 from streamer.config import WorkerConfig
 from streamer.worker import StreamerWorker
 
@@ -26,6 +27,7 @@ async def main() -> None:
         level=logging.INFO,
         format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
     )
+    install_windows_asyncio_log_filter()
     log = logging.getLogger("run_local")
     bcfg = BotConfig()
     if not bcfg.bot_token:

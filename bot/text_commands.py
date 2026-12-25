@@ -12,7 +12,7 @@ from .metrics_format import format_metrics_summary
 from .presets import PRESET_SOURCES
 from .reply import BotReply
 from .station_select import format_set_source_reply, source_url_for_arg, stations_picker_text
-from .stations import STATIONS
+from .stations import effective_catalog_stations
 from .status_format import format_status
 from .validation import check_name, check_rtmp
 
@@ -156,7 +156,7 @@ def handle_text_command(text: str, ctrl: SyncRemoteController | None) -> BotRepl
         parts = text.split(maxsplit=1)
         arg = parts[1].strip() if len(parts) > 1 else ""
         if not arg:
-            preset_lines = "\n".join(f"• <code>{s.id}</code> — {s.title}" for s in STATIONS[:8])
+            preset_lines = "\n".join(f"• <code>{s.id}</code> — {s.title}" for s in effective_catalog_stations()[:8])
             return BotReply(
                 f"📻 Каталог из {len(PRESET_SOURCES)} пресетов. "
                 "Удобнее: <code>/radio</code> или кнопка «Радиостанции».\n\n"

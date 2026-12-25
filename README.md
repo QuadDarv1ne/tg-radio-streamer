@@ -94,6 +94,9 @@ powershell -ExecutionPolicy Bypass -File scripts\start_laptop.ps1
 | `RADIO_URL` | воркер | Radio Paradise AAC 320 | любой http(s) аудиопоток |
 | `VIDEO_MODE` | воркер | `black` | `black` / `image` / `none` |
 | `VIDEO_SIZE`, `VIDEO_FPS`, `VIDEO_BITRATE` | воркер | `640x360`, `10`, `80k` | параметры чёрной дорожки |
+| `AUDIO_AAC_BITRATE` | воркер | `128k` | битрейт AAC при перекодировании MP3/FLAC |
+| `FFMPEG_THREADS` | воркер | `0` (авто) | лимит потоков на один процесс ffmpeg |
+| `FFMPEG_FANOUT` | воркер | `1` | один ffmpeg на все цели (muxer `tee`) — меньше CPU |
 | `VIDEO_IMAGE` | воркер (для `image`) | — | путь к картинке |
 | `SEED_TARGETS` | воркер | пусто | `имя=rtmp-строка;имя2=…` — цели создаются при первом запуске |
 | `AUTO_START` | воркер | `1` | стартовать включённые цели при запуске воркера |
@@ -126,6 +129,23 @@ powershell -ExecutionPolicy Bypass -File scripts\start_laptop.ps1
 | `/reload` | перечитать `data/targets.json` и `data/source.txt` с диска и подогнать ffmpeg (если правили файлы вручную) |
 
 Кнопки: «Запустить всё / Остановить всё / Статус / Цели / Сводка / С диска / Радиостанции».
+
+**Retune FM ([каталог](https://retunefm.com/radio)):** можно подставить **ссылку на страницу станции**, не только прямой stream — бот и воркер сами достанут URL из страницы (как для Denon/Marantz):
+
+```text
+/source https://retunefm.com/radio/dfm-diskach-90-h/
+```
+
+Проверка вручную: `python scripts/retunefm_import.py <url> --probe`. Ссылку на весь `/radio` без slug использовать нельзя — нужна конкретная станция.
+
+**Каталог станций:** в боте показываются только проверенные потоки; перед сменой источника URL проверяется на доступность. Раз в сутки можно гонять smoke-test и автоматически скрывать упавшие станции:
+
+```bash
+python scripts/probe_stations.py   # или: make probe-stations
+# результат → data/station_health.json
+```
+
+Windows (Планировщик заданий): ежедневно `python D:\GitHub\tg-radio-streamer\scripts\probe_stations.py`, каталог — корень репо, venv python.
 
 **Обложки на видео:** `python scripts/fetch_station_art.py` (файлы в `data/art/`). При смене станции воркер подставляет картинку в эфир. Для качества: `VIDEO_SIZE=1280x720`, `VIDEO_BITRATE=250k` в `.env`.
 

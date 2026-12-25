@@ -14,11 +14,14 @@ import time
 from typing import Any
 
 import uvicorn
-from bot.stations import station_for_source
+from bot.retunefm import is_retunefm_station_page, resolve_retunefm_page
+from bot.source_verify import probe_radio_url
+from bot.stations import default_station, station_for_source
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel
 
+from .asyncio_util import install_windows_asyncio_log_filter
 from .config import WorkerConfig
 from .data_backup import backup_data_dir
 from .ffmpeg import build_args
@@ -26,7 +29,7 @@ from .fs_util import file_mtime
 from .log_util import tail_lines
 from .metrics import render_prometheus
 from .notify import Notifier
-from .station_art import resolve_video_cover
+from .station_art import probe_image_size, resolve_video_cover
 from .targets import Target, TargetStore, parse_seed
 from .version import __version__
 
@@ -175,7 +178,17 @@ class FFmpegProcess:
             kill_process_tree(self.spawn_pid)
         log.info("[%s] ffmpeg остановлен", self.name)
 
+    async def release(self) -> None:
+        """Дождаться asyncio-transport и закрыть лог (важно на Windows Proactor)."""
+        if self.proc is not None:
+            await self.proc.wait()
+            if os.name == "nt":
+                await asyncio.sleep(0)
+            self.proc = None
+        self.cleanup()
+
     def cleanup(self) -> None:
+        self.proc = None
         if self._log_fh is not None:
             try:
                 self._log_fh.close()
@@ -194,10 +207,145 @@ class StreamerWorker:
         self.processes: dict[str, FFmpegProcess] = {}
         self.notifier = Notifier(cfg.bot_token, cfg.admin_ids)
         self.source = self._load_source() or cfg.radio_url
+        self._ensure_source_available()
         self._started_at = time.monotonic()
         self._last_spawn: dict[str, float] = {}
         self._backoff: dict[str, float] = {}
         self._data_mtimes_snapshot = self._current_data_mtimes()
+        self._fanout_names: tuple[str, ...] | None = None
+
+    def _enabled_targets(self) -> list[Target]:
+        return [t for t in self.store.all() if t.enabled]
+
+    def _ensure_source_available(self) -> None:
+        ok, detail = probe_radio_url(self.source)
+        if ok:
+            return
+        fallback = (self.cfg.radio_url or "").strip() or default_station().url
+        log.warning(
+            "Источник %s недоступен (%s) — переключаюсь на %s",
+            self.source,
+            detail,
+            fallback,
+        )
+        self.source = fallback
+        self._save_source(fallback)
+        st = station_for_source(fallback) or default_station()
+        self._save_source_station(st.id)
+
+    def _ffmpeg_encode_kwargs(self) -> dict[str, Any]:
+        video_mode, video_image, _cover_id = resolve_video_cover(
+            self.source,
+            self.cfg.data_dir,
+            cfg_video_mode=self.cfg.video_mode,
+            cfg_video_image=self.cfg.video_image,
+        )
+        prescaled = False
+        if video_mode == "image" and video_image:
+            wh = probe_image_size(self.cfg.ffmpeg_bin, video_image)
+            if wh:
+                vw, vh = (int(x) for x in self.cfg.video_size.lower().split("x", 1))
+                prescaled = wh == (vw, vh)
+        return {
+            "source_url": self.source,
+            "video_mode": video_mode,
+            "video_image": video_image,
+            "video_image_prescaled": prescaled,
+            "video_size": self.cfg.video_size,
+            "video_fps": self.cfg.video_fps,
+            "video_bitrate": self.cfg.video_bitrate,
+            "audio_aac_bitrate": self.cfg.audio_aac_bitrate,
+            "ffmpeg_threads": self.cfg.ffmpeg_threads,
+        }
+
+    async def _dissolve_fanout(self) -> None:
+        if not self._fanout_names:
+            return
+        names = self._fanout_names
+        self._fanout_names = None
+        proc = self.processes.get(names[0]) if names else None
+        for n in names:
+            self.processes.pop(n, None)
+        if proc:
+            await proc.stop()
+            await proc.release()
+
+    async def _stop_all_stream_procs(self) -> None:
+        """Снять fanout и все per-target ffmpeg (без дубля kill на один процесс)."""
+        self._fanout_names = None
+        seen: set[int] = set()
+        for name in list(self.processes.keys()):
+            proc = self.processes.pop(name, None)
+            if proc is None or id(proc) in seen:
+                continue
+            seen.add(id(proc))
+            if proc.is_running():
+                await proc.stop()
+            await proc.release()
+
+    async def _sync_enabled_streams(self, *, force: bool = False) -> None:
+        """Один fanout или отдельные процессы — никогда оба сразу."""
+        enabled = self._enabled_targets()
+        for t in self.store.all():
+            if not t.enabled and t.name in self.processes:
+                proc = self.processes.pop(t.name, None)
+                if proc and proc.is_running():
+                    await proc.stop()
+                if proc:
+                    await proc.release()
+
+        if not enabled:
+            await self._stop_all_stream_procs()
+            return
+
+        if self.cfg.ffmpeg_fanout and len(enabled) >= 2:
+            want = tuple(sorted(t.name for t in enabled))
+            if not force:
+                proc = self.processes.get(want[0]) if want else None
+                if (
+                    self._fanout_names == want
+                    and proc is not None
+                    and proc.is_running()
+                    and all(self._is_running(t.name) for t in enabled)
+                ):
+                    return
+            await self._stop_all_stream_procs()
+            for t in enabled:
+                kill_orphan_ffmpeg_publishers(t.url)
+            await self._spawn_fanout(enabled)
+            return
+
+        await self._dissolve_fanout()
+        for t in enabled:
+            if force or not self._is_running(t.name):
+                await self._spawn(t)
+
+    async def _spawn_fanout(self, targets: list[Target]) -> None:
+        if len(targets) < 2:
+            raise ValueError("fanout: нужно минимум 2 цели")
+        for t in targets:
+            kill_orphan_ffmpeg_publishers(t.url)
+        names = tuple(sorted(t.name for t in targets))
+        urls = [t.url for t in targets]
+        args = [
+            self.cfg.ffmpeg_bin,
+            *build_args(**self._ffmpeg_encode_kwargs(), tee_urls=urls),
+        ]
+        log_path = os.path.join(self.cfg.data_dir, "logs", "_fanout.log")
+        proc = FFmpegProcess("fanout", args, log_path)
+        try:
+            await proc.spawn()
+        except FileNotFoundError as exc:
+            raise ValueError(
+                f"ffmpeg не найден ({self.cfg.ffmpeg_bin}). Установите его или задайте FFMPEG_BIN."
+            ) from exc
+        self._fanout_names = names
+        now = time.monotonic()
+        for n in names:
+            self.processes[n] = proc
+            self._last_spawn[n] = now
+            self._backoff.pop(n, None)
+        log.info("fanout: один ffmpeg → %s", ", ".join(names))
 
     # ---------- отслеживание ручных правок data/ ----------
 
@@ -280,9 +428,7 @@ class StreamerWorker:
             log.info("Добавлены цели из SEED_TARGETS: %s", ", ".join(added))
         if not self.cfg.auto_start:
             return
-        for target in self.store.all():
-            if target.enabled:
-                await self._spawn(target)
+        await self._sync_enabled_streams(force=True)
         self._sync_data_mtimes()
 
     async def _spawn(self, target: Target) -> None:
@@ -297,27 +443,15 @@ class StreamerWorker:
                 await old.stop()
             elif getattr(old, "spawn_pid", None):
                 kill_process_tree(old.spawn_pid)
-            old.cleanup()
+            await old.release()
         # scoop-shim на Windows: «мёртвый» asyncio-процесс, живой ffmpeg — дубли ломают картинку в Telegram
         if not (old and old.is_running()):
             kill_orphan_ffmpeg_publishers(target.url)
-        video_mode, video_image, _cover_id = resolve_video_cover(
-            self.source,
-            self.cfg.data_dir,
-            cfg_video_mode=self.cfg.video_mode,
-            cfg_video_image=self.cfg.video_image,
-        )
+        if self._fanout_names:
+            await self._stop_all_stream_procs()
         args = [
             self.cfg.ffmpeg_bin,
-            *build_args(
-                source_url=self.source,
-                target_url=target.url,
-                video_mode=video_mode,
-                video_image=video_image,
-                video_size=self.cfg.video_size,
-                video_fps=self.cfg.video_fps,
-                video_bitrate=self.cfg.video_bitrate,
-            ),
+            *build_args(**self._ffmpeg_encode_kwargs(), target_url=target.url),
         ]
         proc = FFmpegProcess(
             target.name,
@@ -349,31 +483,43 @@ class StreamerWorker:
         if name is None:
             for target in self.store.all():
                 self.store.set_enabled(target.name, True)
-                if not self._is_running(target.name):
-                    await self._spawn(target)
+            await self._sync_enabled_streams(force=False)
             self._sync_data_mtimes()
             return self.status()
         self._validate_name(name)
-        target = self._get_or_raise(name)
+        self._get_or_raise(name)
         self.store.set_enabled(name, True)
-        if not self._is_running(name):
-            await self._spawn(target)
+        enabled = self._enabled_targets()
+        need_fanout = self.cfg.ffmpeg_fanout and len(enabled) >= 2
+        await self._sync_enabled_streams(force=need_fanout)
         self._sync_data_mtimes()
         return self.status()
 
     async def stop(self, name: str | None = None) -> dict[str, Any]:
         """Остановить все цели или одну конкретную (цель выключается)."""
         if name is None:
-            names = [t.name for t in self.store.all()]
+            for t in self.store.all():
+                self.store.set_enabled(t.name, False)
+            await self._dissolve_fanout()
+            seen: set[int] = set()
+            for proc in list(self.processes.values()):
+                if id(proc) in seen:
+                    continue
+                seen.add(id(proc))
+                await proc.stop()
+                await proc.release()
+            self.processes.clear()
         else:
             self._validate_name(name)
-            names = [self._get_or_raise(name).name]
-        for n in names:
-            self.store.set_enabled(n, False)
-            proc = self.processes.get(n)
-            if proc:
-                await proc.stop()
-                proc.cleanup()
+            self.store.set_enabled(name, False)
+            if self._fanout_names and name in self._fanout_names:
+                await self._stop_all_stream_procs()
+                await self._sync_enabled_streams(force=True)
+            else:
+                proc = self.processes.pop(name, None)
+                if proc:
+                    await proc.stop()
+                    await proc.release()
         self._sync_data_mtimes()
         return self.status()
 
@@ -397,7 +543,7 @@ class StreamerWorker:
                 log.warning("[%s] не удалось сделать бэкап перед изменением цели", name, exc_info=True)
         self.store.upsert(name, url, enabled=existed.enabled if existed else True)
         if existed and existed.enabled:
-            await self._spawn(self.store.get(name))  # type: ignore[arg-type]
+            await self._sync_enabled_streams(force=True)
             self.notifier.notify(
                 f"rotate:{name}",
                 f"🔁 Ключ цели <b>{name}</b> обновлён, стрим перезапущен.",
@@ -417,13 +563,21 @@ class StreamerWorker:
     async def set_source(self, url: str) -> dict[str, Any]:
         if not HTTP_RE.match(url):
             raise ValueError("Источник должен быть http(s):// ссылкой")
+        if is_retunefm_station_page(url):
+            stream, name = resolve_retunefm_page(url)
+            log.info("Retune FM → %s (%s)", name or "?", stream)
+            url = stream
+        ok, detail = probe_radio_url(url)
+        if not ok:
+            raise ValueError(
+                f"Поток недоступен ({detail}). Выберите станцию из каталога 📻 "
+                "(Radio Paradise, SomaFM, Европа Плюс…)."
+            )
         self.source = url
         self._save_source(url)
         picked = station_for_source(url)
         self._save_source_station(picked.id if picked else "")
-        for target in self.store.all():  # идущие стримы перезапускаются с новым источником
-            if target.enabled:
-                await self._spawn(target)
+        await self._sync_enabled_streams(force=True)
         self._sync_data_mtimes()
         return self.status()
 
@@ -442,23 +596,25 @@ class StreamerWorker:
             if name not in known:
                 proc = self.processes.pop(name)
                 await proc.stop()
-                proc.cleanup()
+                await proc.release()
                 self._backoff.pop(name, None)
                 self._last_spawn.pop(name, None)
 
+        need_sync = source_changed
         for target in self.store.all():
             if not target.enabled:
-                proc = self.processes.get(target.name)
-                if proc and proc.is_running():
-                    await proc.stop()
-                    proc.cleanup()
                 continue
-            url_changed = before_urls.get(target.name) != target.url
-            was_new = target.name not in before_urls
-            was_disabled = not before_enabled.get(target.name, True)
-            running = self._is_running(target.name)
-            if source_changed or url_changed or was_new or was_disabled or not running:
-                await self._spawn(target)
+            if before_urls.get(target.name) != target.url:
+                need_sync = True
+            if target.name not in before_urls:
+                need_sync = True
+            if not before_enabled.get(target.name, True):
+                need_sync = True
+            if not self._is_running(target.name):
+                need_sync = True
+
+        if need_sync:
+            await self._sync_enabled_streams(force=True)
 
         log.info("Конфигурация перечитана с диска")
         self._sync_data_mtimes()
@@ -467,7 +623,10 @@ class StreamerWorker:
     def read_target_log(self, name: str, lines: int = 20) -> str:
         self._validate_name(name)
         self._get_or_raise(name)
-        path = os.path.join(self.cfg.data_dir, "logs", f"{name}.log")
+        if self._fanout_names and name in self._fanout_names:
+            path = os.path.join(self.cfg.data_dir, "logs", "_fanout.log")
+        else:
+            path = os.path.join(self.cfg.data_dir, "logs", f"{name}.log")
         return tail_lines(path, max_lines=lines)
 
     def status(self) -> dict[str, Any]:
@@ -503,11 +662,76 @@ class StreamerWorker:
 
     async def shutdown(self) -> None:
         log.info("Останавливаю все стримы…")
-        for proc in self.processes.values():
+        self._fanout_names = None
+        seen: set[int] = set()
+        for proc in list(self.processes.values()):
+            if id(proc) in seen:
+                continue
+            seen.add(id(proc))
             await proc.stop()
-            proc.cleanup()
+            await proc.release()
+        self.processes.clear()
 
     # ---------- watchdog ----------
+
+    async def _watchdog_fanout(
+        self, now: float, enabled: list[Target], enabled_key: tuple[str, ...]
+    ) -> None:
+        proc = self.processes.get(enabled_key[0]) if enabled_key else None
+        if enabled_key != self._fanout_names:
+            wait = self._backoff.get(enabled_key[0], 0.0) if enabled_key else 0.0
+            if enabled_key and now - self._last_spawn.get(enabled_key[0], 0.0) >= wait:
+                try:
+                    await self._sync_enabled_streams(force=True)
+                    self._backoff[enabled_key[0]] = min(wait * 2 if wait else 5.0, self.cfg.restart_backoff_max)
+                except ValueError as exc:
+                    self._last_spawn[enabled_key[0]] = now
+                    self._backoff[enabled_key[0]] = min(wait * 2 if wait else 5.0, self.cfg.restart_backoff_max)
+                    for n in enabled_key:
+                        self.notifier.notify(
+                            f"spawn:{n}",
+                            f"⚠️ Цель <b>{n}</b>: не запускается — {exc}",
+                        )
+            return
+
+        if proc is not None and proc.is_running():
+            if proc.crashed and proc.uptime() > 60:
+                proc.crashed = False
+                for n in enabled_key:
+                    self._backoff.pop(n, None)
+                    self.notifier.notify(
+                        f"up:{n}",
+                        f"🟢 Цель <b>{n}</b>: поток стабилен после сбоя.",
+                    )
+            return
+
+        if proc is not None and not proc.stop_requested:
+            proc.restarts += 1
+            proc.crashed = True
+            await proc.release()
+            log.warning(
+                "[fanout] ffmpeg завершился (код %s), рестартов: %s",
+                proc.returncode,
+                proc.restarts,
+            )
+            for n in enabled_key:
+                self.notifier.notify(
+                    f"down:{n}",
+                    f"🔴 Цель <b>{n}</b>: процесс упал (код {proc.returncode}). Перезапускаю.",
+                )
+        wait = self._backoff.get(enabled_key[0], 0.0)
+        if enabled_key and now - self._last_spawn.get(enabled_key[0], 0.0) >= wait:
+            try:
+                await self._sync_enabled_streams(force=True)
+                self._backoff[enabled_key[0]] = min(wait * 2 if wait else 5.0, self.cfg.restart_backoff_max)
+            except ValueError as exc:
+                self._last_spawn[enabled_key[0]] = now
+                self._backoff[enabled_key[0]] = min(wait * 2 if wait else 5.0, self.cfg.restart_backoff_max)
+                for n in enabled_key:
+                    self.notifier.notify(
+                        f"spawn:{n}",
+                        f"⚠️ Цель <b>{n}</b>: не запускается — {exc}",
+                    )
 
     async def watchdog(self) -> None:
         """Следит, чтобы включённые цели стримились 24/7, и перезапускает упавшие."""
@@ -520,6 +744,13 @@ class StreamerWorker:
 
     async def _watchdog_tick(self) -> None:
         now = time.monotonic()
+        enabled = self._enabled_targets()
+        enabled_key = tuple(sorted(t.name for t in enabled))
+        if self.cfg.ffmpeg_fanout and len(enabled_key) >= 2:
+            await self._watchdog_fanout(now, enabled, enabled_key)
+            return
+        if self._fanout_names:
+            await self._dissolve_fanout()
         for target in self.store.all():
             proc = self.processes.get(target.name)
             if not target.enabled:
@@ -539,7 +770,7 @@ class StreamerWorker:
             if proc is not None and not proc.stop_requested:
                 proc.restarts += 1
                 proc.crashed = True
-                proc.cleanup()
+                await proc.release()
                 log.warning(
                     "[%s] ffmpeg завершился (код %s), рестартов: %s",
                     target.name, proc.returncode, proc.restarts,
@@ -721,6 +952,7 @@ def main() -> None:
         level=logging.INFO,
         format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
     )
+    install_windows_asyncio_log_filter()
     try:
         asyncio.run(run_worker(WorkerConfig()))
     except KeyboardInterrupt:

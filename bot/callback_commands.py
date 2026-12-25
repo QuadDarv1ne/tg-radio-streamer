@@ -1,6 +1,8 @@
 """Обработка callback_data инлайн-кнопок (синхронно, для Netlify)."""
 from __future__ import annotations
 
+import os
+
 from .control_sync import ControlSyncError, SyncRemoteController
 from .keyboards import main_keyboard, stations_keyboard, targets_keyboard
 from .metrics_format import format_metrics_summary
@@ -49,6 +51,12 @@ def handle_callback(data: str, ctrl: SyncRemoteController | None) -> BotReply:
             raise ControlSyncError(f"Неизвестная станция: {station_id}")
         c = require_controller(ctrl)
         picked = STATION_BY_ID[station_id]
+        if not picked.catalog:
+            raise ControlSyncError("Эта станция временно убрана из каталога — выберите другую.")
+        from .station_health import load_health, station_visible_in_catalog
+
+        if not station_visible_in_catalog(station_id, load_health(os.getenv("DATA_DIR", "data"))):
+            raise ControlSyncError("Поток станции сейчас недоступен (smoke-test). Выберите другую.")
         status = c.set_source(picked.url)
         return BotReply(
             format_source_picked(station_id, status),
