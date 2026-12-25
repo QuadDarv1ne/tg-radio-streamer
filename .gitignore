@@ -3,6 +3,7 @@
 .env.local
 .deploy_env
 data/
+# бэкапы целей хранятся внутри data/backups/ (уже под data/)
 
 # python
 __pycache__/
@@ -18,3 +19,4 @@ node_modules/
 # прочее
 *.log
 .tilda_tmp/
+nul

@@ -1,0 +1,25 @@
+# Пример scrape для воркера tg-radio-streamer (порт control API).
+# Скопируйте в prometheus.yml и подставьте хост воркера.
+#
+# /metrics и /health открыты без X-Control-Token; остальные пути API — с токеном.
+
+global:
+  scrape_interval: 30s
+
+scrape_configs:
+  - job_name: tg-radio-streamer
+    metrics_path: /metrics
+    static_configs:
+      - targets:
+          - "127.0.0.1:8080" # VPS: внешний IP:8080 или внутренний адрес Docker
+    # При scrape с другой машины откройте TCP 8080 или пробросьте через SSH tunnel:
+    #   ssh -L 18080:127.0.0.1:8080 user@vps
+    # и targets: ["127.0.0.1:18080"]
+
+rule_files:
+  - alerts.yml
+
+# alerting:
+#   alertmanagers:
+#     - static_configs:
+#         - targets: ["alertmanager:9093"]

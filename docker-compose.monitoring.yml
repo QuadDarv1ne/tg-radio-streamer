@@ -1,0 +1,20 @@
+# Опциональный Prometheus рядом с воркером:
+#   docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d
+services:
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    container_name: tg-radio-prometheus
+    restart: unless-stopped
+    volumes:
+      - ./deploy/prometheus/prometheus-docker.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/prometheus/alerts.yml.example:/etc/prometheus/alerts.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "9090:9090"
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --web.enable-lifecycle
+
+volumes:
+  prometheus_data:

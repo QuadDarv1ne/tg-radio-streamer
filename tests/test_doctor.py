@@ -1,0 +1,55 @@
+"""scripts/doctor.py"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "scripts" / "doctor.py"
+
+
+def _load():
+    spec = importlib.util.spec_from_file_location("doctor", SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_run_checks_token_ok(tmp_path, monkeypatch) -> None:
+    mod = _load()
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:ABC")
+    monkeypatch.setenv("CONTROL_URL", "")
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("ADMIN_IDS", raising=False)
+
+    body = json.dumps({"ok": True, "result": {"id": 1, "username": "bot"}}).encode()
+
+    class _Resp:
+        def read(self) -> bytes:
+            return body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args) -> None:
+            return None
+
+    with patch("urllib.request.urlopen", return_value=_Resp()):
+        rows, failures = mod.run_checks()
+    assert failures == 0
+    assert any(r["check"] == "TELEGRAM_BOT_TOKEN" and r["ok"] for r in rows)
+
+
+def test_doctor_main_json(monkeypatch) -> None:
+    mod = _load()
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "")
+    saved = sys.argv
+    try:
+        sys.argv = ["doctor.py", "--json"]
+        assert mod.main() == 1
+    finally:
+        sys.argv = saved

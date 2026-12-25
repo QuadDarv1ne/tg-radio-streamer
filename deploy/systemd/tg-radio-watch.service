@@ -1,0 +1,10 @@
+[Unit]
+Description=tg-radio-streamer external worker monitor
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/tg-radio-streamer
+EnvironmentFile=-/opt/tg-radio-streamer/.env
+ExecStart=/opt/tg-radio-streamer/.venv/bin/python scripts/watch_worker.py --mode expect-running
+User=radio

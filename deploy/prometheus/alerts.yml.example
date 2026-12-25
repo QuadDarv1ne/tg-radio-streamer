@@ -1,0 +1,39 @@
+# Правила алертов для tg-radio-streamer (подключите в prometheus.yml: rule_files).
+groups:
+  - name: tg-radio-streamer
+    rules:
+      - alert: TgRadioWorkerDown
+        expr: up{job="tg-radio-streamer"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Не удаётся scrape /metrics воркера"
+          description: "Prometheus не получает метрики с job={{ $labels.job }} instance={{ $labels.instance }}."
+
+      - alert: TgRadioStreamsStalled
+        expr: tg_radio_running_streams < tg_radio_targets_enabled
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Включённые цели без эфира"
+          description: "tg_radio_running_streams < tg_radio_targets_enabled на {{ $labels.instance }}."
+
+      - alert: TgRadioNoRunningStreams
+        expr: tg_radio_targets_enabled > 0 and tg_radio_running_streams == 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Ни один стрим не идёт"
+          description: "Есть включённые цели, но tg_radio_running_streams=0 более 10 минут."
+
+      - alert: TgRadioHighRestarts
+        expr: increase(tg_radio_target_restarts_total[1h]) > 5
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Частые рестарты ffmpeg"
+          description: "Цель {{ $labels.name }}: >5 рестартов за час."

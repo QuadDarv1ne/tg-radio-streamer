@@ -82,6 +82,10 @@ Windows — то же самое: `py -3 -m venv .venv`, `.venv\Scripts\activate
 | `DATA_DIR` | воркер | `data` | каталог для `targets.json` и логов |
 | `FFMPEG_BIN` | воркер | `ffmpeg` | путь к бинарнику |
 | `RESTART_BACKOFF_MAX` | воркер | `60` | потолок паузы между автоперезапусками, сек |
+| `BACKUP_ON_TARGET_CHANGE` | воркер | `1` | бэкап `targets.json` в `data/backups/` перед `/add` |
+| `BACKUP_KEEP` | воркер | `20` | сколько последних бэкапов хранить |
+| `WATCH_DATA_FILES` | воркер | `0` | автоматически применять правки `data/*.json` с диска |
+| `WATCH_DATA_INTERVAL` | воркер | `10` | интервал проверки, сек |
 | `CONTROL_HOST`, `CONTROL_PORT` | воркер | `0.0.0.0`, `8080` | адрес control API |
 | `CONTROL_TOKEN` | обе части | — | секрет API; **обязателен**, если порт открыт наружу |
 | `CONTROL_URL` | бот на serverless | — | адрес воркера, например `http://111.22.33.44:8080` |
@@ -98,8 +102,11 @@ Windows — то же самое: `py -3 -m venv .venv`, `.venv\Scripts\activate
 | `/add имя rtmps://…` | добавить цель или **сменить ей ключ** — живой стрим перезапустится |
 | `/remove имя` | удалить цель |
 | `/source …` | сменить радио: пресеты `paradise`, `paradise-128`, `paradise-flac` или прямой URL. Выбор сохраняется в `data/source.txt` и переживает перезапуск воркера |
+| `/logs имя [N]` | последние N строк лога ffmpeg цели (по умолчанию 20, максимум 50) — удобно при диагностике RTMP |
+| `/summary` | краткая сводка: сколько целей в эфире, сумма рестартов, uptime (Prometheus — `GET /metrics` на воркере) |
+| `/reload` | перечитать `data/targets.json` и `data/source.txt` с диска и подогнать ffmpeg (если правили файлы вручную) |
 
-Кнопки: «Запустить всё / Остановить всё / Статус / Цели» — те же действия одним нажатием.
+Кнопки: «Запустить всё / Остановить всё / Статус / Цели / Сводка / С диска» — те же действия, что команды, одним нажатием.
 
 ## Цели стрима
 
@@ -157,10 +164,40 @@ python scripts/set_webhook.py https://<ваш-сайт>.netlify.app
 ```
 
 Функция — `netlify/functions/telegram.py`, `/webhook` проксируется в неё редиректом из
-`netlify.toml`. ВАЖНО: pre-built Python-функции Netlify исполняются в legacy-рантайме
-**Python 3.8** (aiogram 3 требует ≥3.11 — не запустится), поэтому Netlify-версия функции —
-упрощённая (stdlib-only: `/start`, `/help`, `/status`, проверка секрета и админов).
-Полный бот (aiogram) работает на Vercel; Netlify — резервный/упрощённый вариант.
+`netlify.toml` (рантайм Python **3.12**, в деплой входят модули `bot/`).
+
+Задайте те же переменные, что для Vercel (`CONTROL_URL`, `CONTROL_TOKEN`, …) — команды
+`/play`, `/stop`, `/status`, `/add`, `/remove`, `/source` уходят в control API воркера.
+Инлайн-кнопки на Netlify поддерживаются (callback обновляет то же сообщение, без
+спама в чате). Меню команд слева: `python scripts/set_webhook.py …` (Vercel/любой
+webhook) или автоматически при `/start` на Netlify.
+
+**Prometheus:** воркер отдаёт `GET /metrics` (без токена, как `/health`) — счётчики
+`tg_radio_running_streams`, `tg_radio_target_*` по каждой цели. Пример scrape:
+[deploy/prometheus/](deploy/prometheus/).
+
+Проверка воркера с мониторинга или вручную:
+
+```bash
+python scripts/check_worker.py https://<ваш-воркер> --token "$CONTROL_TOKEN"
+python scripts/export_targets.py   # список целей с замаскированными ключами
+python scripts/backup_data.py      # бэкап targets.json и source.txt в data/backups/
+python scripts/check_worker.py URL --token T --expect-running  # алерт, если эфир не идёт
+python scripts/watch_worker.py   # то же + Telegram админам (cron/timer, см. deploy/systemd/)
+```
+
+`GET /health` на **Vercel** и **Netlify** возвращает JSON с полем `worker` (быстрая проверка
+`CONTROL_URL`). На машине с репозиторием: `make watch` или systemd
+[`tg-radio-watch.timer`](deploy/systemd/tg-radio-watch.timer).
+
+Перед сменой ключа через `/add` воркер по умолчанию сам кладёт бэкап в `data/backups/`
+(`BACKUP_ON_TARGET_CHANGE=1`). Для Uptime Kuma/cron используйте `--expect-running` или
+`--strict-health`.
+
+Локальная разработка: `make test` / `make lint` / `make doctor` (см. [Makefile](Makefile)).
+
+Диагностика перед запуском: `python scripts/doctor.py`. Удалить вебхук для long polling:
+`python scripts/set_webhook.py --delete`.
 
 ## Деплой воркера (стримера)
 
@@ -173,6 +210,8 @@ python scripts/set_webhook.py https://<ваш-сайт>.netlify.app
 ```bash
 # на сервере: git clone …, cd tg-radio-streamer, cp .env.example .env, заполнить
 docker compose up -d --build
+# опционально Prometheus на :9090:
+docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d
 ```
 
 `restart: unless-stopped` + watchdog держат стрим 24/7; `./data` переживает пересоздание
@@ -280,12 +319,17 @@ pytest -q
 ```
 tg-radio-streamer/
 ├── run_local.py              # локальный режим: бот (polling) + стример в одном процессе
-├── api/index.py              # Vercel: webhook (FastAPI/ASGI)
+├── api/index.py              # Vercel: тонкая обёртка webhook
+├── bot/webhook_app.py        # FastAPI webhook (Vercel)
 ├── netlify/functions/telegram.py   # Netlify: webhook (Python function)
 ├── bot/
 │   ├── config.py             # переменные окружения бота
 │   ├── controller.py         # LocalController / RemoteController (HTTP к воркеру)
-│   └── handlers.py           # команды, кнопки, формат статуса
+│   ├── control_sync.py       # синхронный клиент control API (Netlify)
+│   ├── text_commands.py      # текстовые команды для Netlify
+│   ├── status_format.py      # HTML-статус для /status
+│   └── handlers.py           # команды, кнопки (aiogram)
+├── .github/workflows/ci.yml  # pytest на push/PR
 ├── streamer/
 │   ├── config.py             # переменные окружения воркера
 │   ├── targets.py            # targets.json (цели, переживает перезапуски)
@@ -294,6 +338,9 @@ tg-radio-streamer/
 │   └── worker.py             # процессы + watchdog + control API (python -m streamer.worker)
 ├── tests/                    # тесты (pytest): ffmpeg-аргументы, watchdog, бот
 ├── scripts/set_webhook.py    # установка вебхука + меню команд
+├── scripts/check_worker.py   # health/status воркера (мониторинг)
+├── scripts/export_targets.py # цели без секретов в stdout
+├── pyproject.toml            # ruff + pytest
 ├── deploy/
 │   ├── systemd/tg-radio-streamer.service
 │   ├── windows/radio.ps1     # watchdog без бота (один эфир)

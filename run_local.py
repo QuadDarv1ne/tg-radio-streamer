@@ -26,9 +26,12 @@ async def main() -> None:
         level=logging.INFO,
         format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
     )
+    log = logging.getLogger("run_local")
     bcfg = BotConfig()
     if not bcfg.bot_token:
         raise SystemExit("TELEGRAM_BOT_TOKEN не задан (см. .env.example)")
+    if not bcfg.admin_ids:
+        log.warning("ADMIN_IDS пуст — бот отвечает всем, кто напишет ему в Telegram")
 
     worker = StreamerWorker(WorkerConfig())
     await worker.autostart()
@@ -39,14 +42,16 @@ async def main() -> None:
 
     logging.info("Бот запущен (long polling). Ctrl+C — остановка бота и стримов.")
     watchdog_task = asyncio.create_task(worker.watchdog())
+    data_watch_task = asyncio.create_task(worker.watch_data_files())
     try:
         await dp.start_polling(bot)
     finally:
-        watchdog_task.cancel()
-        try:
-            await watchdog_task
-        except asyncio.CancelledError:
-            pass
+        for task in (watchdog_task, data_watch_task):
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
         await worker.shutdown()
         await bot.session.close()
 

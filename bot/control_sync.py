@@ -1,0 +1,77 @@
+"""Синхронный клиент control API воркера (urllib, для Netlify и тестов)."""
+from __future__ import annotations
+
+import json
+import urllib.error
+import urllib.request
+from typing import Any
+
+
+class ControlSyncError(Exception):
+    """Ошибка управления стримером; текст можно показать пользователю."""
+
+
+class SyncRemoteController:
+    """Зеркало bot.controller.RemoteController без aiohttp."""
+
+    def __init__(self, base_url: str, token: str = "", timeout: float = 10.0) -> None:
+        self._base = base_url.rstrip("/")
+        self._token = token
+        self._timeout = timeout
+
+    def _headers(self) -> dict[str, str]:
+        headers = {"Content-Type": "application/json", "Accept": "application/json"}
+        if self._token:
+            headers["X-Control-Token"] = self._token
+        return headers
+
+    def _request(self, method: str, path: str, body: dict | None = None) -> dict[str, Any]:
+        url = self._base + path
+        data = json.dumps(body).encode("utf-8") if body is not None else None
+        req = urllib.request.Request(url, data=data, headers=self._headers(), method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=self._timeout) as resp:
+                text = resp.read().decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as exc:
+            text = exc.read().decode("utf-8", errors="replace")
+            try:
+                detail = json.loads(text).get("detail", text)
+            except ValueError:
+                detail = text
+            raise ControlSyncError(f"воркер ответил {exc.code}: {str(detail)[:200]}") from exc
+        except urllib.error.URLError as exc:
+            raise ControlSyncError(f"воркер недоступен ({url}): {exc.reason}") from exc
+        except TimeoutError as exc:
+            raise ControlSyncError(f"воркер недоступен ({url}): таймаут") from exc
+        if not text:
+            return {}
+        try:
+            return json.loads(text)
+        except ValueError as exc:
+            raise ControlSyncError(f"воркер вернул некорректный ответ: {text[:200]}") from exc
+
+    def status(self) -> dict[str, Any]:
+        return self._request("GET", "/status")
+
+    def start(self, name: str | None = None) -> dict[str, Any]:
+        return self._request("POST", "/start", {"name": name})
+
+    def stop(self, name: str | None = None) -> dict[str, Any]:
+        return self._request("POST", "/stop", {"name": name})
+
+    def add_target(self, name: str, url: str) -> dict[str, Any]:
+        return self._request("POST", "/targets", {"name": name, "url": url})
+
+    def remove_target(self, name: str) -> dict[str, Any]:
+        return self._request("DELETE", f"/targets/{name}")
+
+    def set_source(self, url: str) -> dict[str, Any]:
+        return self._request("PUT", "/source", {"url": url})
+
+    def target_log(self, name: str, lines: int = 20) -> str:
+        lines = max(1, min(lines, 50))
+        data = self._request("GET", f"/targets/{name}/log?lines={lines}")
+        return str(data.get("text", ""))
+
+    def reload_from_disk(self) -> dict[str, Any]:
+        return self._request("POST", "/reload")

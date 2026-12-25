@@ -17,17 +17,7 @@ except ImportError:  # pragma: no cover
     pass
 
 
-def split_ids(raw: str) -> set[int]:
-    """'123, 456' -> {123, 456}"""
-    result: set[int] = set()
-    for part in (raw or "").replace(" ", "").split(","):
-        if not part:
-            continue
-        try:
-            result.add(int(part))
-        except ValueError:
-            continue
-    return result
+from bot.config import split_ids  # noqa: F401 — общий контракт с ботом
 
 
 @dataclass
@@ -68,8 +58,28 @@ class WorkerConfig:
     # Потолок паузы между автоперезапусками упавшего стрима, секунды.
     restart_backoff_max: int = field(default_factory=lambda: int(os.getenv("RESTART_BACKOFF_MAX", "60")))
 
+    backup_on_target_change: bool = field(
+        default_factory=lambda: os.getenv("BACKUP_ON_TARGET_CHANGE", "1").lower() in ("1", "true", "yes", "on")
+    )
+    backup_keep: int = field(default_factory=lambda: int(os.getenv("BACKUP_KEEP", "20")))
+
+    watch_data_files: bool = field(
+        default_factory=lambda: os.getenv("WATCH_DATA_FILES", "0").lower() in ("1", "true", "yes", "on")
+    )
+    watch_data_interval: float = field(
+        default_factory=lambda: float(os.getenv("WATCH_DATA_INTERVAL", "10"))
+    )
+
     def validate(self) -> None:
+        import logging
+
         if self.video_mode not in ("black", "image", "none"):
             raise ValueError("VIDEO_MODE должен быть black, image или none")
         if self.video_mode == "image" and not self.video_image:
             raise ValueError("VIDEO_MODE=image требует задать VIDEO_IMAGE (путь к картинке)")
+        if not self.control_token:
+            logging.getLogger("streamer.config").warning(
+                "CONTROL_TOKEN не задан: control API открыт без аутентификации"
+            )
+        if self.watch_data_interval < 2.0:
+            raise ValueError("WATCH_DATA_INTERVAL должен быть не меньше 2 секунд")

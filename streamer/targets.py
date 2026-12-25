@@ -33,11 +33,16 @@ class TargetStore:
         self._targets: dict[str, Target] = {}
         self._load()
 
+    def reload(self) -> None:
+        """Перечитать targets.json с диска (после ручного редактирования или /reload)."""
+        self._targets = {}
+        self._load()
+
     def _load(self) -> None:
         if not os.path.exists(self.path):
             return
         try:
-            with open(self.path, "r", encoding="utf-8") as fh:
+            with open(self.path, encoding="utf-8") as fh:
                 raw = json.load(fh)
             if not isinstance(raw, dict):
                 raise ValueError("ожидался JSON-объект {имя: {...}}")

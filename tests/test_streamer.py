@@ -4,13 +4,11 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-
 import streamer.worker as worker_mod
 from streamer.config import WorkerConfig
 from streamer.ffmpeg import build_args, needs_audio_transcode
 from streamer.targets import TargetStore, parse_seed
 from streamer.worker import FFmpegProcess, StreamerWorker, mask_url
-
 
 # ---------- ffmpeg: аргументы ----------
 
@@ -86,6 +84,22 @@ def test_target_store_roundtrip(tmp_path) -> None:
     assert target is not None and target.url == "rtmps://x/y:KEY" and target.enabled is False
     assert reloaded.remove("tg") is True
     assert reloaded.get("tg") is None
+
+
+def test_add_target_backups_existing_targets(tmp_path) -> None:
+    async def _run() -> None:
+        cfg = WorkerConfig()
+        cfg.data_dir = str(tmp_path)
+        cfg.backup_on_target_change = True
+        cfg.backup_keep = 5
+        (tmp_path / "targets.json").write_text(
+            '{"tg": {"url": "rtmps://old", "enabled": true}}', encoding="utf-8"
+        )
+        worker = StreamerWorker(cfg)
+        await worker.add_target("tg", "rtmps://new/key")
+
+    asyncio.run(_run())
+    assert list((tmp_path / "backups").iterdir())
 
 
 def test_target_store_corrupt_raises(tmp_path) -> None:
@@ -288,6 +302,21 @@ def test_notifier_keeps_strong_task_reference() -> None:
 
 
 # ---------- FFmpegProcess: лог-файл не течёт при ошибке spawn ----------
+
+
+def test_health_reports_running_counts(tmp_path, monkeypatch) -> None:
+    from fastapi.testclient import TestClient
+
+    cfg = WorkerConfig()
+    cfg.data_dir = str(tmp_path)
+    worker = StreamerWorker(cfg)
+    client = TestClient(worker.build_api())
+    resp = client.get("/health")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["ok"] is True
+    assert data["running_streams"] == 0
+    assert data["targets_total"] == 0
 
 
 def test_spawn_closes_log_handle_on_failure(tmp_path, monkeypatch) -> None:

@@ -5,13 +5,14 @@ LocalController (прямые вызовы), на Vercel/Netlify — RemoteContr
 """
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 from abc import ABC, abstractmethod
 from typing import Any
 
 import aiohttp
+
+from .text_commands import OFFLINE_MESSAGE
 
 log = logging.getLogger(__name__)
 
@@ -43,6 +44,12 @@ class Controller(ABC):
 
     @abstractmethod
     async def set_source(self, url: str) -> dict[str, Any]: ...
+
+    @abstractmethod
+    async def target_log(self, name: str, lines: int = 20) -> str: ...
+
+    @abstractmethod
+    async def reload_from_disk(self) -> dict[str, Any]: ...
 
 
 class LocalController(Controller):
@@ -78,6 +85,15 @@ class LocalController(Controller):
     async def set_source(self, url: str) -> dict[str, Any]:
         return await self._call(self._worker.set_source, url)
 
+    async def target_log(self, name: str, lines: int = 20) -> str:
+        try:
+            return self._worker.read_target_log(name, lines)
+        except ValueError as exc:
+            raise ControllerError(str(exc)) from exc
+
+    async def reload_from_disk(self) -> dict[str, Any]:
+        return await self._call(self._worker.reload_from_disk)
+
 
 class RemoteController(Controller):
     """Бот на Vercel/Netlify управляет воркером через его control API."""
@@ -109,7 +125,7 @@ class RemoteController(Controller):
                     except ValueError:
                         detail = text
                     raise ControllerError(f"воркер ответил {resp.status}: {str(detail)[:200]}")
-        except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+        except (TimeoutError, aiohttp.ClientError) as exc:
             raise ControllerError(f"воркер недоступен ({url}): {exc.__class__.__name__}") from exc
 
     async def status(self) -> dict[str, Any]:
@@ -133,14 +149,19 @@ class RemoteController(Controller):
     async def set_source(self, url: str) -> dict[str, Any]:
         return await self._request("PUT", "/source", {"url": url})
 
+    async def target_log(self, name: str, lines: int = 20) -> str:
+        lines = max(1, min(lines, 50))
+        data = await self._request("GET", f"/targets/{name}/log?lines={lines}")
+        return str(data.get("text", ""))
+
+    async def reload_from_disk(self) -> dict[str, Any]:
+        return await self._request("POST", "/reload")
+
 
 class OfflineController(Controller):
     """CONTROL_URL не задан: бот отвечает, но управлять нечем."""
 
-    MESSAGE = (
-        "Воркер-стример не подключён (не задан CONTROL_URL). "
-        "Запустите воркер и укажите его адрес в переменных окружения."
-    )
+    MESSAGE = OFFLINE_MESSAGE
 
     async def status(self) -> dict[str, Any]:
         return {
@@ -166,6 +187,12 @@ class OfflineController(Controller):
         raise ControllerError(self.MESSAGE)
 
     async def set_source(self, url: str) -> dict[str, Any]:
+        raise ControllerError(self.MESSAGE)
+
+    async def target_log(self, name: str, lines: int = 20) -> str:
+        raise ControllerError(self.MESSAGE)
+
+    async def reload_from_disk(self) -> dict[str, Any]:
         raise ControllerError(self.MESSAGE)
 
 

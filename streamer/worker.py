@@ -13,14 +13,19 @@ import time
 from typing import Any
 
 import uvicorn
-from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel
 
 from .config import WorkerConfig
+from .data_backup import backup_data_dir
 from .ffmpeg import build_args
+from .fs_util import file_mtime
+from .log_util import tail_lines
+from .metrics import render_prometheus
 from .notify import Notifier
 from .targets import Target, TargetStore, parse_seed
+from .version import __version__
 
 log = logging.getLogger("streamer")
 
@@ -111,7 +116,7 @@ class FFmpegProcess:
         try:
             self.proc.terminate()
             await asyncio.wait_for(self.proc.wait(), timeout)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             self.proc.kill()
             await self.proc.wait()
         log.info("[%s] ffmpeg остановлен", self.name)
@@ -138,6 +143,31 @@ class StreamerWorker:
         self._started_at = time.monotonic()
         self._last_spawn: dict[str, float] = {}
         self._backoff: dict[str, float] = {}
+        self._data_mtimes_snapshot = self._current_data_mtimes()
+
+    # ---------- отслеживание ручных правок data/ ----------
+
+    def _targets_path(self) -> str:
+        return os.path.join(self.cfg.data_dir, "targets.json")
+
+    def _current_data_mtimes(self) -> tuple[float | None, float | None]:
+        return file_mtime(self._targets_path()), file_mtime(self._source_path)
+
+    def _sync_data_mtimes(self) -> None:
+        self._data_mtimes_snapshot = self._current_data_mtimes()
+
+    async def watch_data_files(self) -> None:
+        """При WATCH_DATA_FILES=1 перечитывает targets/source после правок на диске."""
+        while True:
+            await asyncio.sleep(max(2.0, self.cfg.watch_data_interval))
+            if not self.cfg.watch_data_files:
+                continue
+            try:
+                if self._current_data_mtimes() != self._data_mtimes_snapshot:
+                    log.info("Обнаружены изменения в data/, вызываю reload…")
+                    await self.reload_from_disk()
+            except Exception:  # noqa: BLE001
+                log.exception("Ошибка в watch_data_files")
 
     # ---------- сохранение выбранного источника ----------
 
@@ -148,7 +178,7 @@ class StreamerWorker:
     def _load_source(self) -> str:
         """Источник, выбранный через /source, переживает перезапуск воркера."""
         try:
-            with open(self._source_path, "r", encoding="utf-8") as fh:
+            with open(self._source_path, encoding="utf-8") as fh:
                 return fh.read().strip()
         except OSError:
             return ""
@@ -187,6 +217,7 @@ class StreamerWorker:
         for target in self.store.all():
             if target.enabled:
                 await self._spawn(target)
+        self._sync_data_mtimes()
 
     async def _spawn(self, target: Target) -> None:
         old = self.processes.get(target.name)
@@ -243,11 +274,14 @@ class StreamerWorker:
                 self.store.set_enabled(target.name, True)
                 if not self._is_running(target.name):
                     await self._spawn(target)
+            self._sync_data_mtimes()
             return self.status()
+        self._validate_name(name)
         target = self._get_or_raise(name)
         self.store.set_enabled(name, True)
         if not self._is_running(name):
             await self._spawn(target)
+        self._sync_data_mtimes()
         return self.status()
 
     async def stop(self, name: str | None = None) -> dict[str, Any]:
@@ -255,6 +289,7 @@ class StreamerWorker:
         if name is None:
             names = [t.name for t in self.store.all()]
         else:
+            self._validate_name(name)
             names = [self._get_or_raise(name).name]
         for n in names:
             self.store.set_enabled(n, False)
@@ -262,9 +297,11 @@ class StreamerWorker:
             if proc:
                 await proc.stop()
                 proc.cleanup()
+        self._sync_data_mtimes()
         return self.status()
 
     async def toggle(self, name: str) -> dict[str, Any]:
+        self._validate_name(name)
         target = self._get_or_raise(name)
         if target.enabled:
             return await self.stop(name)
@@ -275,6 +312,12 @@ class StreamerWorker:
         self._validate_name(name)
         self._validate_rtmp(url)
         existed = self.store.get(name)
+        targets_file = os.path.join(self.cfg.data_dir, "targets.json")
+        if self.cfg.backup_on_target_change and os.path.isfile(targets_file):
+            try:
+                backup_data_dir(self.cfg.data_dir, keep=self.cfg.backup_keep, reason=f"before-{name}")
+            except OSError:
+                log.warning("[%s] не удалось сделать бэкап перед изменением цели", name, exc_info=True)
         self.store.upsert(name, url, enabled=existed.enabled if existed else True)
         if existed and existed.enabled:
             await self._spawn(self.store.get(name))  # type: ignore[arg-type]
@@ -282,13 +325,16 @@ class StreamerWorker:
                 f"rotate:{name}",
                 f"🔁 Ключ цели <b>{name}</b> обновлён, стрим перезапущен.",
             )
+        self._sync_data_mtimes()
         return self.status()
 
     async def remove_target(self, name: str) -> dict[str, Any]:
+        self._validate_name(name)
         self._get_or_raise(name)
         await self.stop(name)
         self.store.remove(name)
         self.processes.pop(name, None)
+        self._sync_data_mtimes()
         return self.status()
 
     async def set_source(self, url: str) -> dict[str, Any]:
@@ -299,7 +345,51 @@ class StreamerWorker:
         for target in self.store.all():  # идущие стримы перезапускаются с новым источником
             if target.enabled:
                 await self._spawn(target)
+        self._sync_data_mtimes()
         return self.status()
+
+    async def reload_from_disk(self) -> dict[str, Any]:
+        """Перечитать targets.json и source.txt с диска; синхронизировать ffmpeg."""
+        before_urls = {t.name: t.url for t in self.store.all()}
+        before_enabled = {t.name: t.enabled for t in self.store.all()}
+        self.store.reload()
+        new_src = self._load_source()
+        source_changed = bool(new_src and new_src != self.source)
+        if new_src:
+            self.source = new_src
+
+        known = {t.name for t in self.store.all()}
+        for name in list(self.processes.keys()):
+            if name not in known:
+                proc = self.processes.pop(name)
+                await proc.stop()
+                proc.cleanup()
+                self._backoff.pop(name, None)
+                self._last_spawn.pop(name, None)
+
+        for target in self.store.all():
+            if not target.enabled:
+                proc = self.processes.get(target.name)
+                if proc and proc.is_running():
+                    await proc.stop()
+                    proc.cleanup()
+                continue
+            url_changed = before_urls.get(target.name) != target.url
+            was_new = target.name not in before_urls
+            was_disabled = not before_enabled.get(target.name, True)
+            running = self._is_running(target.name)
+            if source_changed or url_changed or was_new or was_disabled or not running:
+                await self._spawn(target)
+
+        log.info("Конфигурация перечитана с диска")
+        self._sync_data_mtimes()
+        return self.status()
+
+    def read_target_log(self, name: str, lines: int = 20) -> str:
+        self._validate_name(name)
+        self._get_or_raise(name)
+        path = os.path.join(self.cfg.data_dir, "logs", f"{name}.log")
+        return tail_lines(path, max_lines=lines)
 
     def status(self) -> dict[str, Any]:
         targets: list[dict[str, Any]] = []
@@ -396,7 +486,7 @@ class StreamerWorker:
 
         @app.middleware("http")
         async def check_token(request: Request, call_next):
-            if request.url.path in ("/", "/health"):
+            if request.url.path in ("/", "/health", "/metrics"):
                 return await call_next(request)
             if token and request.headers.get("X-Control-Token") != token:
                 return JSONResponse({"detail": "Неверный X-Control-Token"}, status_code=401)
@@ -404,15 +494,29 @@ class StreamerWorker:
 
         @app.get("/")
         async def root() -> dict:
-            return {"ok": True, "service": "tg-radio-streamer worker"}
+            return {"ok": True, "service": "tg-radio-streamer worker", "version": __version__}
 
         @app.get("/health")
         async def health() -> dict:
-            return {"ok": True}
+            st = self.status()
+            targets = st.get("targets", [])
+            running = sum(1 for t in targets if t.get("running"))
+            return {
+                "ok": True,
+                "version": __version__,
+                "running_streams": running,
+                "targets_total": len(targets),
+                "worker_uptime": st.get("worker_uptime", 0),
+            }
 
         @app.get("/status")
         async def status() -> dict:
             return self.status()
+
+        @app.get("/metrics")
+        async def metrics() -> PlainTextResponse:
+            body = render_prometheus(self.status())
+            return PlainTextResponse(body, media_type="text/plain; version=0.0.4; charset=utf-8")
 
         @app.post("/start")
         async def start(body: NameBody) -> dict:
@@ -434,9 +538,21 @@ class StreamerWorker:
         async def remove_target(name: str) -> dict:
             return await self._safe(self.remove_target, name)
 
+        @app.get("/targets/{name}/log")
+        async def target_log(name: str, lines: int = Query(20, ge=1, le=50)) -> dict:
+            try:
+                text = self.read_target_log(name, lines)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            return {"ok": True, "name": name, "text": text}
+
         @app.put("/source")
         async def set_source(body: SourceBody) -> dict:
             return await self._safe(self.set_source, body.url)
+
+        @app.post("/reload")
+        async def reload_from_disk() -> dict:
+            return await self.reload_from_disk()
 
         return app
 
@@ -501,14 +617,16 @@ async def run_worker(cfg: WorkerConfig, host: str | None = None, port: int | Non
         )
     )
     watchdog_task = asyncio.create_task(worker.watchdog())
+    data_watch_task = asyncio.create_task(worker.watch_data_files())
     try:
         await server.serve()
     finally:
-        watchdog_task.cancel()
-        try:
-            await watchdog_task
-        except asyncio.CancelledError:
-            pass
+        for task in (watchdog_task, data_watch_task):
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
         await worker.shutdown()
 
 

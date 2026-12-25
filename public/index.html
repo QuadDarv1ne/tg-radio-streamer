@@ -25,8 +25,25 @@
 <body>
 <main class="card">
   <h1>📻 tg-radio-streamer</h1>
-  <p class="ok">Бот и вебхук работают.</p>
-  <p>Эндпоинт для Telegram: <code>/webhook</code>. Сам стример (FFmpeg) живёт на отдельной машине — VPS, домашнем ПК или в облаке. Инструкция — в README репозитория.</p>
+  <p class="ok" id="health">Бот и вебхук работают.</p>
+  <p id="worker-hint" hidden></p>
+  <p>Эндпоинт для Telegram: <code>/webhook</code>. Мониторинг: <code>/health</code>. Сам стример (FFmpeg) живёт на отдельной машине — VPS, домашнем ПК или в облаке. Инструкция — в README репозитория.</p>
 </main>
+<script>
+(async () => {
+  try {
+    const r = await fetch("/health");
+    const d = await r.json();
+    if (d.worker) {
+      const el = document.getElementById("worker-hint");
+      el.hidden = false;
+      const w = d.worker;
+      el.textContent = w.ok
+        ? "Воркер: ок" + (w.running_streams != null ? " · эфир " + w.running_streams + "/" + w.targets_total : "")
+        : "Воркер: " + (w.message || "недоступен");
+    }
+  } catch (_) { /* статика без /health */ }
+})();
+</script>
 </body>
 </html>

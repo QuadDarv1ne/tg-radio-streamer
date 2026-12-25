@@ -1,0 +1,88 @@
+"""Текстовые команды (Netlify) и синхронный клиент control API."""
+from __future__ import annotations
+
+import json
+from unittest.mock import MagicMock, patch
+
+from bot.callback_commands import handle_callback
+from bot.control_sync import ControlSyncError, SyncRemoteController
+from bot.keyboards import main_keyboard, targets_keyboard
+from bot.text_commands import handle_text_command
+
+
+def test_help_without_worker() -> None:
+    reply = handle_text_command("/help", None)
+    assert "/play" in reply.text and "/status" in reply.text
+    assert reply.reply_markup == main_keyboard()
+
+
+def test_status_offline() -> None:
+    reply = handle_text_command("/status", None)
+    assert "воркер не подключён" in reply.text
+
+
+def test_play_requires_worker() -> None:
+    try:
+        handle_text_command("/play", None)
+        raise AssertionError("expected ControlSyncError")
+    except ControlSyncError as exc:
+        assert "CONTROL_URL" in str(exc)
+
+
+def test_sync_client_parses_status() -> None:
+    payload = {"ok": True, "source": "https://x", "video_mode": "black", "worker_uptime": 0, "targets": []}
+    body = json.dumps(payload).encode()
+
+    class _Resp:
+        def read(self) -> bytes:
+            return body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args) -> None:
+            return None
+
+    with patch("urllib.request.urlopen", return_value=_Resp()):
+        client = SyncRemoteController("http://127.0.0.1:8080", token="t")
+        assert client.status() == payload
+
+
+def test_handle_play_delegates_to_client() -> None:
+    st = {
+        "source": "https://x",
+        "video_mode": "black",
+        "worker_uptime": 10,
+        "targets": [],
+    }
+    ctrl = MagicMock(spec=SyncRemoteController)
+    ctrl.start.return_value = st
+    reply = handle_text_command("/play tg-main", ctrl)
+    ctrl.start.assert_called_once_with("tg-main")
+    assert "🎚" in reply.text
+
+
+def test_targets_command_keyboard() -> None:
+    st = {
+        "source": "s",
+        "video_mode": "black",
+        "worker_uptime": 0,
+        "targets": [{"name": "tg", "running": True, "enabled": True, "uptime": 1, "restarts": 0}],
+    }
+    ctrl = MagicMock(spec=SyncRemoteController)
+    ctrl.status.return_value = st
+    reply = handle_text_command("/targets", ctrl)
+    assert reply.reply_markup == targets_keyboard(st)
+
+
+def test_callback_stat_offline() -> None:
+    reply = handle_callback("stat", None)
+    assert "воркер не подключён" in reply.text
+
+
+def test_callback_start_all_requires_worker() -> None:
+    try:
+        handle_callback("st:all", None)
+        raise AssertionError("expected ControlSyncError")
+    except ControlSyncError:
+        pass

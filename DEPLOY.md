@@ -26,7 +26,7 @@ Fly.io / Railway. Бот уже может жить на Vercel (полный, a
 
 Ключевое правило: у Vercel/Netlify нет фиксированных исходящих IP, поэтому порт
 8080 воркера открыт всему интернету и **защищён токеном CONTROL_TOKEN** — без
-заголовка `X-Control-Token` все запросы (кроме /health) получают 401.
+заголовка `X-Control-Token` все запросы (кроме `/`, `/health`, `/metrics`) получают 401.
 
 ## 2. Переменные окружения воркера
 
@@ -105,7 +105,8 @@ systemctl status tg-radio-streamer --no-pager
 Проверка на сервере:
 
 ```bash
-curl -s http://127.0.0.1:8080/health        # {"ok":true}
+curl -s http://127.0.0.1:8080/health        # {"ok":true,...}
+curl -s http://127.0.0.1:8080/metrics     # Prometheus text (без токена)
 curl -s -H "X-Control-Token: ТОКЕН" http://127.0.0.1:8080/status
 ```
 
@@ -207,7 +208,9 @@ docker compose logs -f          # смотреть запуск
 
 ### 9.2 Проверка
 
-1. На сервере: `curl -s http://127.0.0.1:8080/health` → `{"ok":true}`.
+1. На сервере: `curl -s http://127.0.0.1:8080/health` → JSON с `"ok":true` и
+   счётчиками `running_streams` / `targets_total`. С локальной машины то же самое:
+   `python scripts/check_worker.py http://IP:8080 --token "$CONTROL_TOKEN"`.
 2. В Telegram (у бота @RadioPilotBot): `/status` — бот показывает цели,
    uptime, рестарты; `/play` — запускает эфиры; `/source <url>` — меняет радио.
 3. В эфире Telegram должно появиться изображение и звук. Если картинка чёрная —

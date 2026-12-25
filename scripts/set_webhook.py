@@ -16,7 +16,6 @@ import secrets
 import sys
 
 from aiogram import Bot
-from aiogram.types import BotCommand
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # корень проекта
 
@@ -27,7 +26,18 @@ try:  # подхватываем .env, если он есть рядом с пр
 except ImportError:  # pragma: no cover
     pass
 
-from bot.handlers import BOT_MENU  # noqa: E402
+from bot.menu import BOT_MENU  # noqa: E402
+
+
+async def delete_webhook() -> None:
+    token = os.getenv("TELEGRAM_BOT_TOKEN")
+    if not token:
+        sys.exit("TELEGRAM_BOT_TOKEN не задан")
+    bot = Bot(token)
+    await bot.delete_webhook(drop_pending_updates=True)
+    info = await bot.get_webhook_info()
+    print("Вебхук удалён. url =", info.url or "(пусто)")
+    await bot.session.close()
 
 
 async def run(base: str, path: str, secret: str, drop: bool) -> None:
@@ -55,11 +65,17 @@ async def run(base: str, path: str, secret: str, drop: bool) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("url", help="Базовый URL деплоя, например https://my-bot.vercel.app")
+    parser.add_argument("url", nargs="?", help="Базовый URL деплоя, например https://my-bot.vercel.app")
     parser.add_argument("--path", default="/webhook", help="Путь вебхука (по умолчанию /webhook)")
     parser.add_argument("--secret", default=None, help="Секрет вебхука; если не задан — будет сгенерирован")
     parser.add_argument("--drop", action="store_true", help="Не доставлять накопившиеся апдейты")
+    parser.add_argument("--delete", action="store_true", help="Удалить вебхук (переход на long polling)")
     args = parser.parse_args()
+    if args.delete:
+        asyncio.run(delete_webhook())
+        return
+    if not args.url:
+        parser.error("укажите url деплоя или --delete")
     secret = args.secret or secrets.token_urlsafe(24)
     asyncio.run(run(args.url, args.path, secret, args.drop))
 
