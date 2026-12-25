@@ -2,6 +2,9 @@
 """localtunnel → .env CONTROL_URL → Vercel Production (и redeploy).
 
 Держит туннель к воркеру на :8080; при новом URL обновляет Vercel автоматически.
+Параллельно читает stdout localtunnel (иначе буфер заливается и туннель падает)
+и периодически проверяет GET /health через публичный URL.
+
 Нужны: Node/npx, запущенный ``python -m streamer.worker``, ``vercel login``.
 
   python scripts/localtunnel_vercel_watch.py
@@ -13,13 +16,17 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,6 +39,7 @@ try:
 except ImportError:
     pass
 
+from bot.control_http import control_request_headers  # noqa: E402
 from scripts.dotenv_util import update_dotenv_key  # noqa: E402
 
 LT_URL_RE = re.compile(r"your url is:\s*(https://\S+)", re.IGNORECASE)
@@ -42,6 +50,43 @@ def worker_listening(port: int) -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.settimeout(0.5)
         return sock.connect_ex(("127.0.0.1", port)) == 0
+
+
+def local_worker_ok(port: int) -> bool:
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=5) as resp:
+            data = json.loads(resp.read().decode())
+        return bool(data.get("ok"))
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError):
+        return False
+
+
+def wait_tunnel_ready(public_url: str, *, attempts: int = 10, delay: float = 3.0) -> None:
+    """loca.lt часто отвечает только через несколько секунд после «your url is:»."""
+    for i in range(attempts):
+        if tunnel_health(public_url):
+            return
+        if i + 1 < attempts:
+            time.sleep(delay)
+    raise RuntimeError("туннель поднялся, но /health через loca.lt недоступен")
+
+
+def tunnel_health(public_url: str, *, timeout: float = 25.0) -> bool:
+    """Проверка, что прокси loca.lt реально доходит до воркера."""
+    base = public_url.rstrip("/")
+    req = urllib.request.Request(
+        f"{base}/health",
+        headers=control_request_headers(base),
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            if resp.status != 200:
+                return False
+            data = json.loads(resp.read().decode())
+        return bool(data.get("ok"))
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError, ValueError):
+        return False
 
 
 def _npx_cmd(port: int) -> list[str]:
@@ -62,6 +107,25 @@ def start_localtunnel(port: int) -> subprocess.Popen[str]:
         text=True,
         bufsize=1,
     )
+
+
+def _start_stdout_drain(proc: subprocess.Popen[str]) -> threading.Event:
+    """Читать stdout до EOF — иначе localtunnel может зависнуть на полном PIPE."""
+    stop = threading.Event()
+
+    def _run() -> None:
+        assert proc.stdout is not None
+        while not stop.is_set():
+            line = proc.stdout.readline()
+            if not line:
+                if proc.poll() is not None:
+                    break
+                time.sleep(0.1)
+                continue
+            print(line, end="", flush=True)
+
+    threading.Thread(target=_run, name="lt-drain", daemon=True).start()
+    return stop
 
 
 def read_tunnel_url(proc: subprocess.Popen[str], *, wait_sec: float = 90.0) -> str:
@@ -111,29 +175,134 @@ def sync_vercel(control_url: str, *, dry_run: bool, deploy: bool) -> None:
     )
 
 
-def run_session(port: int, *, use_vercel: bool, dry_run: bool, deploy: bool) -> None:
+def publish_url(
+    url: str,
+    *,
+    last_published: str,
+    use_vercel: bool,
+    dry_run: bool,
+    deploy: bool,
+) -> str:
+    """Синхронизировать .env и Vercel; redeploy только если URL изменился."""
+    sync_dotenv(url)
+    if not use_vercel:
+        if not dry_run:
+            print("  (Vercel пропущен — без --no-vercel)")
+        return url
+    if url != last_published or dry_run:
+        need_deploy = deploy and url != last_published
+        sync_vercel(url, dry_run=dry_run, deploy=need_deploy)
+        if url != last_published and deploy and not dry_run:
+            print("  (vercel --prod — новый URL туннеля)")
+        elif url == last_published:
+            print("  (URL тот же — redeploy не нужен)")
+    return url
+
+
+def watch_tunnel_loop(
+    proc: subprocess.Popen[str],
+    url: str,
+    port: int,
+    *,
+    health_interval: float,
+    failures_to_restart: int = 3,
+) -> str:
+    """Ждать, пока туннель жив и отвечает /health. Возвращает причину остановки."""
+    next_check = time.monotonic() + health_interval  # дать воркеру стабилизироваться после deploy
+    local_fail = 0
+    tunnel_fail = 0
+    while proc.poll() is None:
+        now = time.monotonic()
+        if now >= next_check:
+            if local_worker_ok(port):
+                local_fail = 0
+            else:
+                local_fail += 1
+                if local_fail >= failures_to_restart:
+                    return f"воркер на 127.0.0.1 не отвечает на /health ({local_fail} подряд)"
+            if tunnel_health(url):
+                tunnel_fail = 0
+            else:
+                tunnel_fail += 1
+                if tunnel_fail >= failures_to_restart:
+                    return f"туннель не отвечает (502/таймаут) — перезапуск ({tunnel_fail} подряд)"
+            next_check = now + health_interval
+        time.sleep(1)
+    return f"localtunnel завершился (код {proc.returncode})"
+
+
+def run_session(
+    port: int,
+    *,
+    last_published: str,
+    use_vercel: bool,
+    dry_run: bool,
+    deploy: bool,
+    health_interval: float,
+) -> tuple[str, str]:
     print(f"Запуск localtunnel → 127.0.0.1:{port}")
     proc = start_localtunnel(port)
+    drain_stop: threading.Event | None = None
     try:
         url = read_tunnel_url(proc)
         print(f"\n→ Туннель: {url}\n")
-        sync_dotenv(url)
-        if use_vercel:
-            sync_vercel(url, dry_run=dry_run, deploy=deploy)
-        elif not dry_run:
-            print("  (Vercel пропущен — задайте URL вручную или без --no-vercel)")
-        print("\nТуннель активен. Ctrl+C — остановить.\n")
-        while proc.poll() is None:
-            time.sleep(1)
-        code = proc.returncode
-        print(f"localtunnel завершился (код {code})")
+        print("  ждём доступность /health через туннель…", flush=True)
+        wait_tunnel_ready(url)
+
+        drain_stop = _start_stdout_drain(proc)
+        published = publish_url(
+            url,
+            last_published=last_published,
+            use_vercel=use_vercel,
+            dry_run=dry_run,
+            deploy=deploy,
+        )
+        print("\nТуннель активен (health-check каждые "
+              f"{health_interval:.0f} с). Ctrl+C — остановить.\n")
+        reason = watch_tunnel_loop(proc, url, port, health_interval=health_interval)
+        print(reason)
+        return published, reason
     finally:
+        if drain_stop is not None:
+            drain_stop.set()
         if proc.poll() is None:
             proc.terminate()
             try:
                 proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 proc.kill()
+
+
+def acquire_watch_lock() -> Path | None:
+    """Не запускать два watcher одновременно — лишние deploy и 502."""
+    lock = ROOT / "data" / ".tunnel_watch.lock"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    if lock.exists():
+        try:
+            old = int(lock.read_text(encoding="utf-8").strip())
+        except ValueError:
+            old = 0
+        if old and _pid_alive(old):
+            print(f"Уже запущен watcher (PID {old}). Остановите его или удалите {lock}", file=sys.stderr)
+            return None
+    lock.write_text(str(os.getpid()), encoding="utf-8")
+    return lock
+
+
+def _pid_alive(pid: int) -> bool:
+    if os.name == "nt":
+        r = subprocess.run(
+            ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return str(pid) in (r.stdout or "")
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
 
 
 def main() -> int:
@@ -143,38 +312,57 @@ def main() -> int:
     parser.add_argument("--no-deploy", action="store_true", help="обновить env на Vercel без redeploy")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument(
+        "--health-interval",
+        type=float,
+        default=float(os.getenv("LT_HEALTH_INTERVAL", "45")),
+        help="интервал проверки /health через туннель (сек)",
+    )
+    parser.add_argument(
         "--restart-delay",
         type=float,
         default=5.0,
         help="пауза перед перезапуском туннеля после обрыва",
     )
     args = parser.parse_args()
-
-    if not worker_listening(args.port):
-        print(
-            f"Воркер не слушает 127.0.0.1:{args.port}. "
-            "Сначала: python -m streamer.worker",
-            file=sys.stderr,
-        )
+    lock_path = acquire_watch_lock()
+    if lock_path is None:
         return 1
 
-    while True:
-        try:
-            run_session(
-                args.port,
-                use_vercel=not args.no_vercel,
-                dry_run=args.dry_run,
-                deploy=not args.no_deploy,
+    try:
+        if not worker_listening(args.port):
+            print(
+                f"Воркер не слушает 127.0.0.1:{args.port}. "
+                "Сначала: python -m streamer.worker",
+                file=sys.stderr,
             )
-        except KeyboardInterrupt:
-            print("\nОстановлено.")
-            return 0
-        except (RuntimeError, TimeoutError, SystemExit) as exc:
-            print(f"Ошибка: {exc}", file=sys.stderr)
-        if args.dry_run:
             return 1
-        print(f"Перезапуск через {args.restart_delay:.0f} с…")
-        time.sleep(args.restart_delay)
+
+        last_published = (os.getenv("CONTROL_URL") or "").strip().rstrip("/")
+        while True:
+            try:
+                last_published, _reason = run_session(
+                    args.port,
+                    last_published=last_published,
+                    use_vercel=not args.no_vercel,
+                    dry_run=args.dry_run,
+                    deploy=not args.no_deploy,
+                    health_interval=max(15.0, args.health_interval),
+                )
+            except KeyboardInterrupt:
+                print("\nОстановлено.")
+                return 0
+            except (RuntimeError, TimeoutError, SystemExit) as exc:
+                print(f"Ошибка: {exc}", file=sys.stderr)
+            if args.dry_run:
+                return 1
+            print(f"Перезапуск через {args.restart_delay:.0f} с…")
+            time.sleep(args.restart_delay)
+    finally:
+        try:
+            if lock_path.exists() and lock_path.read_text(encoding="utf-8").strip() == str(os.getpid()):
+                lock_path.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 if __name__ == "__main__":

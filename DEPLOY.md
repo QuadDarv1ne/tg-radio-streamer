@@ -270,23 +270,23 @@ python scripts/set_webhook.py https://tg-radio-streamer.vercel.app
 
 ### Каждый день и после перезагрузки ноутбука
 
-Держите открытыми **два окна терминала** в каталоге репозитория (с активированным `.venv`):
+**Рекомендуется (Windows)** — одна команда; воркер откроется во втором окне, туннель остаётся в текущем:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\start_laptop.ps1
+```
+
+После обновления кода воркера (FFmpeg и т.п.): `scripts\start_laptop.ps1 -RestartWorker`.
+
+Альтернатива — **два терминала** в каталоге репозитория (`.venv`):
 
 | Окно | Команда | Зачем |
 |------|---------|--------|
 | **1** | `python -m streamer.worker` | FFmpeg, control API `:8080`, watchdog, логи в `data/logs/` |
-| **2** | `python scripts/localtunnel_vercel_watch.py` | HTTPS-туннель → Vercel; обновляет `CONTROL_URL` и делает redeploy |
+| **2** | `python scripts/localtunnel_vercel_watch.py` | HTTPS-туннель → Vercel; health-check; автоперезапуск |
 
-Порядок: сначала **окно 1** (воркер), затем **окно 2** (туннель). Остановка: `Ctrl+C` в обоих,
-лучше сначала туннель, потом воркер.
-
-Windows (второе окно вместо команды выше):
-
-```powershell
-powershell -File scripts\start_worker_tunnel.ps1
-```
-
-(скрипт вызывает тот же `localtunnel_vercel_watch.py`.)
+Окно с `localtunnel_vercel_watch.py` **не закрывайте** — иначе через несколько минут Vercel снова увидит 502.
+Остановка: `Ctrl+C` в обоих, сначала туннель, потом воркер.
 
 После старта проверьте в Telegram: `/status` (▶️ цели) и при необходимости `/play`.
 Проверка с ПК: `https://tg-radio-streamer.vercel.app/health` → `worker.ok: true`.
@@ -294,9 +294,11 @@ powershell -File scripts\start_worker_tunnel.ps1
 ### Что делает `localtunnel_vercel_watch.py`
 
 1. Запускает `npx localtunnel@2.0.2 --port 8080`, ждёт строку `your url is: https://….loca.lt`.
-2. Пишет URL в **`.env`** (`CONTROL_URL`).
-3. Через CLI обновляет **CONTROL_URL** на Vercel (Production) и запускает **`vercel --prod`**.
-4. При обрыве туннеля перезапускает цикл с **новым** поддоменом (старый URL на Vercel больше не работает).
+2. Проверяет `GET /health` через туннель (заголовок `Bypass-Tunnel-Reminder`).
+3. Пишет URL в **`.env`** (`CONTROL_URL`).
+4. Через CLI обновляет **CONTROL_URL** на Vercel и при **смене URL** делает **`vercel --prod`**.
+5. Держит чтение stdout localtunnel (иначе процесс падает через ~5–10 мин).
+6. Каждые ~45 с повторяет health-check; при 502/обрыве — новый туннель и синхронизация.
 
 Флаги:
 
@@ -315,6 +317,7 @@ powershell -File scripts\start_worker_tunnel.ps1
 | `systemctl status` зелёный, но в `/status` цели не running | Смотрите `journalctl -u tg-radio-streamer -f` и `data/logs/<имя>.log` (stderr ffmpeg) |
 | `Error number -138` в логе цели | RTMP-конечная точка недоступна: неверный ключ эфира, эфир закрыт, или исходящий RTMPS заблокирован (в РФ с домашнего ПК — провайдером; с VPS — нет) |
 | `ffmpeg не найден` | `apt install ffmpeg` или задать `FFMPEG_BIN` |
+| Бот отвечает «Воркер-стример не подключён» / HTTP 502 | Туннель localtunnel упал или зомби: запустите `scripts\start_laptop.ps1` и держите окно watcher открытым; проверьте `https://tg-radio-streamer.vercel.app/health` |
 | Бот отвечает «Воркер-стример не подключён» | На Vercel не задан `CONTROL_URL`/`CONTROL_TOKEN` или нет Redeploy; проверьте также, что `ufw`/группа безопасности пропускает 8080 |
 | `curl: (7) connection refused` с Vercel, а локально health OK | Порт 8080 закрыт фаерволом облака (Yandex/VK: группы безопасности) |
 | Уведомления не приходят | У воркера неверный `TELEGRAM_BOT_TOKEN`/`ADMIN_IDS`, или исходящие к api.telegram.org закрыты |

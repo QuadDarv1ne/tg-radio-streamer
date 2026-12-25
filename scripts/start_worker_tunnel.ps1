@@ -13,14 +13,5 @@ if (-not (Get-NetTCPConnection -LocalPort 8080 -State Listen -ErrorAction Silent
 $py = Join-Path $PSScriptRoot "..\.venv\Scripts\python.exe"
 if (-not (Test-Path $py)) { $py = "python" }
 
-Write-Host @"
-
-Туннель + авто-синхронизация Vercel (нужен vercel login):
-  $py scripts\localtunnel_vercel_watch.py
-
-Только туннель и .env, без Vercel:
-  $py scripts\localtunnel_vercel_watch.py --no-vercel
-
-"@
-
+Write-Host "Рекомендуется: powershell -File scripts\start_laptop.ps1 (воркер + туннель)" -ForegroundColor Cyan
 & $py (Join-Path $PSScriptRoot "localtunnel_vercel_watch.py") @args

@@ -47,9 +47,11 @@ def test_build_args_image_mode(tmp_path) -> None:
         video_mode="image",
         video_image=str(img),
     )
-    assert "-loop" in args and "1:v" in args and "0:a" in args
+    assert "-loop" in args and "-f" in args and "image2" in args
+    assert "1:v" in args and "0:a" in args
     vf_idx = args.index("-vf")
     vf = args[vf_idx + 1]
+    assert "realtime" in vf
     assert "scale=640:360" in vf
     assert "format=yuv420p" in vf
     assert args[args.index("-color_range") + 1] == "2"

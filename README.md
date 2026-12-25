@@ -72,11 +72,11 @@ Windows — то же самое: `py -3 -m venv .venv`, `.venv\Scripts\activate
 запустите **два процесса** и не закрывайте окна, пока нужен эфир:
 
 ```bash
-# Терминал 1
-python -m streamer.worker
+# Один запуск (Windows): воркер в отдельном окне + туннель/Vercel в этом
+powershell -ExecutionPolicy Bypass -File scripts\start_laptop.ps1
 
-# Терминал 2 (нужны vercel login + vercel link, см. DEPLOY.md §10.1)
-python scripts/localtunnel_vercel_watch.py
+# Вручную: терминал 1 — python -m streamer.worker
+# терминал 2 — python scripts/localtunnel_vercel_watch.py (vercel login, см. DEPLOY.md §10.1)
 ```
 
 Второй скрипт поднимает **localtunnel**, обновляет `CONTROL_URL` в `.env` и на Vercel.

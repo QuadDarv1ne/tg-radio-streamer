@@ -41,7 +41,8 @@ def build_args(
     if video_mode == "black":
         args += ["-f", "lavfi", "-i", f"color=c=black:s={video_size}:r={video_fps}"]
     elif video_mode == "image" and video_image:
-        args += ["-loop", "1", "-framerate", video_fps, "-i", video_image]
+        # Telegram RTMP ожидает demuxer image2; иначе видео часто чёрное при живом звуке.
+        args += ["-loop", "1", "-framerate", video_fps, "-f", "image2", "-i", video_image]
 
     if video_mode in ("black", "image"):
         # 1:v — видеодорожка (color/картинка), 0:a — радио
@@ -54,12 +55,13 @@ def build_args(
         vfilters: list[str] = []
         if video_mode == "image":
             w, h = video_size.lower().split("x", 1)
-            # JPEG часто yuvj444p (full range) — без format=yuv420p Telegram может не
-            # показывать картинку и FFmpeg ругается на deprecated pixel format.
+            # JPEG часто yuvj444p (full range). realtime — синхрон с -re на радио, иначе
+            # FLV-таймстампы уезжают и клиент Telegram показывает чёрный экран.
             vfilters.append(
-                f"scale={w}:{h}:force_original_aspect_ratio=increase:in_range=jpeg:out_range=tv,"
-                f"crop={w}:{h},"
+                f"realtime,"
                 f"format=yuv420p,"
+                f"scale={w}:{h}:force_original_aspect_ratio=increase,"
+                f"crop={w}:{h},"
                 f"setsar=1"
             )
         args += [
