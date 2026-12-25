@@ -18,10 +18,10 @@ def test_rtmp_publisher_match_key() -> None:
     assert rtmp_publisher_match_key("rtmp://host/live/key") == ""
 
 
-def test_build_args_audio_copy() -> None:
+def test_build_args_http_aac_transcodes_for_telegram() -> None:
     args = build_args(source_url="https://stream.radioparadise.com/aac-320", target_url="rtmps://x/y:KEY")
     assert args[:3] == ["-hide_banner", "-loglevel", "warning"]
-    assert args[args.index("-c:a") + 1] == "copy"
+    assert args[args.index("-c:a") + 1] == "aac"
     assert args[-2:] == ["flv", "rtmps://x/y:KEY"]
     # чёрная дорожка + радио
     assert "1:v" in args and "0:a" in args
@@ -60,12 +60,10 @@ def test_build_args_image_mode(tmp_path) -> None:
 
 def test_needs_audio_transcode() -> None:
     assert needs_audio_transcode("https://stream.radioparadise.com/flac")
-    assert needs_audio_transcode("https://x/y.flac")
-    assert needs_audio_transcode("https://x/flac?token=1")
-    assert needs_audio_transcode("https://europaplus.hostingradio.ru:8014/europaplus320.mp3")
-    assert needs_audio_transcode("https://ice1.somafm.com/groovesalad-128-mp3")
-    assert not needs_audio_transcode("https://x/aac-320")
-    assert not needs_audio_transcode("https://x/stream")
+    assert needs_audio_transcode("https://x/aac-320")
+    assert needs_audio_transcode("https://x/stream")
+    assert not needs_audio_transcode("/data/music.flac")
+    assert not needs_audio_transcode("file:///tmp/x.mp3")
 
 
 def test_build_args_mp3_transcodes_to_aac() -> None:

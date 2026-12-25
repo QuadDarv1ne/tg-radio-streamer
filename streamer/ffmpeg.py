@@ -5,21 +5,13 @@ VIDEO_MODES = ("black", "image", "none")
 
 
 def needs_audio_transcode(source_url: str) -> bool:
-    """Нужен AAC в FLV: Telegram RTMP не воспроизводит MP3/FLAC при -c:a copy.
+    """Перекодирование в AAC-LC для RTMP/FLV (Telegram).
 
-    AAC-источники (Radio Paradise и т.п.) копируем без перекодирования.
+    HTTP-радио отдаёт MP3, FLAC или ADTS-AAC — при ``-c:a copy`` в FLV звук в Telegram
+    часто пропадает (MP3 не поддерживается; AAC из ICY нужен remux через encoder).
+    Локальные файлы (не http/https) можно копировать.
     """
-    path = source_url.split("?", 1)[0].lower()
-    last = path.rsplit("/", 1)[-1]
-    if last == "flac" or last.endswith(".flac"):
-        return True
-    if ".mp3" in last or last.endswith("mp3"):
-        return True
-    if last.endswith(".aacp"):
-        return True
-    if "aac" in path or last.endswith(".m4a"):
-        return False
-    return False
+    return source_url.startswith(("http://", "https://"))
 
 
 def _tee_output_specs(target_urls: list[str]) -> str:
