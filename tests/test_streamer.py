@@ -51,7 +51,7 @@ def test_build_args_image_mode(tmp_path) -> None:
     assert "1:v" in args and "0:a" in args
     vf_idx = args.index("-vf")
     vf = args[vf_idx + 1]
-    assert "realtime" in vf
+    assert "realtime" not in vf
     assert "scale=640:360" in vf
     assert "format=yuv420p" in vf
     assert args[args.index("-color_range") + 1] == "2"
@@ -89,7 +89,7 @@ def test_build_args_image_prescaled_skips_scale(tmp_path) -> None:
     )
     vf = args[args.index("-vf") + 1]
     assert "scale=" not in vf
-    assert "realtime" in vf
+    assert "realtime" not in vf
 
 
 def test_build_args_tee_fanout() -> None:

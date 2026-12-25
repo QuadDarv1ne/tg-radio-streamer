@@ -56,13 +56,25 @@ def build_args(
     args += ["-re"]
     if source_url.startswith(("http://", "https://")):
         args += ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"]
-    args += ["-i", source_url]
+    # Очередь между -re (радио) и быстрым image2/lavfi — иначе muxer и RTMP глохнут без звука.
+    args += ["-thread_queue_size", "1024", "-i", source_url]
 
     if video_mode == "black":
         args += ["-f", "lavfi", "-i", f"color=c=black:s={video_size}:r={video_fps}"]
     elif video_mode == "image" and video_image:
         # Telegram RTMP ожидает demuxer image2; иначе видео часто чёрное при живом звуке.
-        args += ["-loop", "1", "-framerate", video_fps, "-f", "image2", "-i", video_image]
+        args += [
+            "-thread_queue_size",
+            "512",
+            "-loop",
+            "1",
+            "-framerate",
+            video_fps,
+            "-f",
+            "image2",
+            "-i",
+            video_image,
+        ]
 
     if video_mode in ("black", "image"):
         # 1:v — видеодорожка (color/картинка), 0:a — радио
@@ -74,15 +86,15 @@ def build_args(
 
         vfilters: list[str] = []
         if video_mode == "image":
-            # JPEG часто yuvj444p (full range). realtime — синхрон с -re на радио.
+            # JPEG часто yuvj444p (full). Без vf realtime: он + -re на радио ломают звук в Telegram.
             if video_image_prescaled:
-                vfilters.append("realtime,format=yuv420p,setsar=1")
+                vfilters.append("format=yuv420p,setsar=1")
             else:
                 w, h = video_size.lower().split("x", 1)
                 vfilters.append(
-                    f"realtime,"
                     f"format=yuv420p,"
-                    f"scale={w}:{h}:flags=fast_bilinear:force_original_aspect_ratio=increase,"
+                    f"scale={w}:{h}:flags=fast_bilinear:in_range=full:out_range=tv:"
+                    f"force_original_aspect_ratio=increase,"
                     f"crop={w}:{h},"
                     f"setsar=1"
                 )
@@ -117,7 +129,7 @@ def build_args(
     else:
         args += ["-c:a", "copy"]
 
-    args += ["-flvflags", "no_duration_filesize"]
+    args += ["-flvflags", "no_duration_filesize", "-max_muxing_queue_size", "1024"]
 
     if tee_urls:
         args += ["-f", "tee", _tee_output_specs(tee_urls)]
