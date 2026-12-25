@@ -164,6 +164,10 @@ python scripts/set_webhook.py https://<ваш-сайт>.netlify.app
 
 ## Деплой воркера (стримера)
 
+> Полный пошаговый справочник по облакам — [DEPLOY.md](DEPLOY.md):
+> Timeweb Cloud, Beget, Yandex Cloud, VK Cloud, Docker на любом VPS,
+> Fly.io / Railway, переменные окружения, безопасность и диагностика.
+
 ### Docker на VPS (рекомендуется)
 
 ```bash
