@@ -249,6 +249,32 @@ Telegram (через BotFather-подключённые каналы / «Эфи�
   с политиками доступа — но это отдельная настройка; для личного бота токен
   считается достаточным.
 
+## 10.1 Домашний ПК + Vercel: localtunnel без ручного CONTROL_URL
+
+Если воркер на ноутбуке, а бот на Vercel, порт 8080 снаружи не открывают — используйте
+**localtunnel** и скрипт, который сам пишет URL в `.env` и на Vercel:
+
+```bash
+# один раз
+npm i -g vercel
+vercel login
+vercel link   # в корне репозитория, проект tg-radio-streamer
+
+# каждый сеанс (воркер уже запущен)
+python -m streamer.worker
+python scripts/localtunnel_vercel_watch.py
+```
+
+Windows: `powershell -File scripts\start_worker_tunnel.ps1` — то же самое.
+
+- При новом URL после обрыва туннеля скрипт **перезапустит** localtunnel и снова обновит Vercel + **Redeploy**.
+- Без Vercel CLI: `python scripts/localtunnel_vercel_watch.py --no-vercel` (только `.env`).
+- Только env без деплоя: `python scripts/push_vercel_env.py --url-only --no-deploy`.
+
+Для CI без браузера: `VERCEL_TOKEN` из Vercel → Settings → Tokens (передаётся в `vercel` автоматически).
+
+Стабильный URL без смены поддомена: **Cloudflare Tunnel** / VPS — см. §10 и таблицу ниже.
+
 ## 11. Диагностика
 
 | Симптом | Причина / решение |

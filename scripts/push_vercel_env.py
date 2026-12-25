@@ -42,7 +42,7 @@ def _vercel() -> str:
     return exe
 
 
-def _add(name: str, value: str, *, dry_run: bool) -> None:
+def set_vercel_env(name: str, value: str, *, dry_run: bool) -> None:
     if not value:
         raise SystemExit(f"Пустое значение для {name} — проверьте .env")
     print(f"  + {name} (production)")
@@ -73,26 +73,46 @@ def _add(name: str, value: str, *, dry_run: bool) -> None:
             raise SystemExit(f"vercel env add {name} failed:\n{proc.stderr.decode()}")
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--dry-run", action="store_true")
-    args = parser.parse_args()
-
-    token = (os.getenv("CONTROL_TOKEN") or "").strip()
-    url = _public_control_url()
-
-    print("Vercel Production env из .env:")
-    _add("CONTROL_URL", url, dry_run=args.dry_run)
-    _add("CONTROL_TOKEN", token, dry_run=args.dry_run)
-
-    if args.dry_run:
-        print("\n(dry-run) Затем: vercel --prod  или Redeploy в UI")
-        return 0
-
+def push_control_url(
+    url: str,
+    *,
+    dry_run: bool = False,
+    deploy: bool = True,
+    push_token: bool = True,
+) -> None:
+    """Записать CONTROL_URL в Vercel Production; опционально токен и redeploy."""
+    print("Vercel Production:")
+    set_vercel_env("CONTROL_URL", url, dry_run=dry_run)
+    if push_token:
+        token = (os.getenv("CONTROL_TOKEN") or "").strip()
+        set_vercel_env("CONTROL_TOKEN", token, dry_run=dry_run)
+    if dry_run or not deploy:
+        if dry_run:
+            print("\n(dry-run) redeploy: vercel --prod")
+        return
     print("\nЗапуск production deploy...")
     vercel = _vercel()
     proc = subprocess.run([vercel, "--prod", "--yes"], cwd=ROOT)
-    return proc.returncode
+    if proc.returncode != 0:
+        raise SystemExit(proc.returncode)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--control-url", default="", help="переопределить CONTROL_URL")
+    parser.add_argument("--no-deploy", action="store_true")
+    parser.add_argument("--url-only", action="store_true", help="не трогать CONTROL_TOKEN")
+    args = parser.parse_args()
+
+    url = (args.control_url or "").strip() or _public_control_url()
+    push_control_url(
+        url,
+        dry_run=args.dry_run,
+        deploy=not args.no_deploy,
+        push_token=not args.url_only,
+    )
+    return 0
 
 
 if __name__ == "__main__":

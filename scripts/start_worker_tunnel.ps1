@@ -10,12 +10,17 @@ if (-not (Get-NetTCPConnection -LocalPort 8080 -State Listen -ErrorAction Silent
     exit 1
 }
 
+$py = Join-Path $PSScriptRoot "..\.venv\Scripts\python.exe"
+if (-not (Test-Path $py)) { $py = "python" }
+
 Write-Host @"
 
-Туннель localtunnel → http://127.0.0.1:8080
-Скопируйте URL в Vercel → CONTROL_URL (Production) → Redeploy.
-Для команд бота также задайте CONTROL_TOKEN как в .env.
+Туннель + авто-синхронизация Vercel (нужен vercel login):
+  $py scripts\localtunnel_vercel_watch.py
+
+Только туннель и .env, без Vercel:
+  $py scripts\localtunnel_vercel_watch.py --no-vercel
 
 "@
 
-npx --yes localtunnel@2.0.2 --port 8080
+& $py (Join-Path $PSScriptRoot "localtunnel_vercel_watch.py") @args
