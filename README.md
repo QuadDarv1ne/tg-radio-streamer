@@ -153,7 +153,7 @@ python scripts/probe_stations.py   # или: make probe-stations
 
 Windows (Планировщик заданий): дублировать не обязательно, если воркер всегда включён; иначе ежедневно `python scripts/probe_stations.py`.
 
-**Обложки на видео:** `python scripts/fetch_station_art.py` (файлы в `data/art/`). Логотип вписывается в кадр 1280×720 без кропа. При смене станции воркер подставляет картинку в эфир. Для качества: `VIDEO_SIZE=1280x720`, `VIDEO_BITRATE=700k` в `.env`.
+**Обложки на видео:** `python scripts/fetch_station_art.py` (файлы в `data/art/`, Full HD 1920×1080). Логотип вписывается в кадр без кропа. При смене станции воркер подставляет картинку в эфир. Чтобы обложка ушла в эфир без уменьшения: `VIDEO_SIZE=1920x1080`, `VIDEO_BITRATE=2500k` в `.env`.
 
 ## Цели стрима
 

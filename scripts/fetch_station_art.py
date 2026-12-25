@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Скачать обложки станций в data/art/ (1280×720 JPEG для стрима).
+"""Скачать обложки станций в data/art/ (Full HD 1920×1080 JPEG для стрима).
 
   python scripts/fetch_station_art.py
-  python scripts/fetch_station_art.py --size 1280x720 --ids rp_main,evropa_plus
+  python scripts/fetch_station_art.py --size 1920x1080 --ids rp_main,evropa_plus
 """
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
 )
-DEFAULT_SIZE = "1280x720"
+DEFAULT_SIZE = "1920x1080"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUNDLED_DIR = os.path.join(ROOT, "assets", "station_art")
 
@@ -132,13 +132,13 @@ STATION_SITES: dict[str, str] = {
     "avtoradio": "https://www.avtoradio.ru",
     "romantika": "https://romantika.ru",
     "vera": "https://radiovera.ru",
-    "maria": "https://radio-marija.ru",
+    "maria": "https://www.radiomaria.ru",
     "dorognoe": "https://dorognoe.ru",
     "chanson": "https://chanson.ru",
     "hit_fm": "https://www.hitfm.ru",
     "maximum": "https://maximum.ru",
     "dfm": "https://dfm.ru",
-    "jazz_fm": "https://jazzfm.ru",
+    "jazz_fm": "https://radiojazzfm.ru",
     "retro_fm": "https://retrofm.ru",
     "montecarlo": "https://montecarlo.ru",
     "nashe": "https://www.nashe.ru",
@@ -163,14 +163,14 @@ def artwork_candidates(st: Station) -> list[str]:
     origin = STATION_SITES.get(st.id, "")
     host = origin.split("://", 1)[-1] if origin else ""
     art = st.artwork_url or ""
-    # Сначала крупные/стабильные источники: сайт станции часто зависает на favicon.ico.
+    # Крупный логотип сайта → apple-touch → Google favicon. favicon.ico и Wikimedia часто зависают.
     if art and not art.endswith("favicon.ico") and "wikimedia.org" not in art:
         add(art)
+    if origin:
+        add(origin + "/apple-touch-icon.png")
     if host:
         add(f"https://www.google.com/s2/favicons?domain={host}&sz=256")
         add(f"https://www.google.com/s2/favicons?domain={host}&sz=128")
-    if origin:
-        add(origin + "/apple-touch-icon.png")
     if art:
         add(art)
     return out
@@ -189,9 +189,10 @@ def _download_bytes(url: str) -> bytes:
 
 def normalize(ffmpeg: str, src: str, dest: str, size: str) -> bool:
     w, h = size.split("x", 1)
-    # Вписать логотип целиком, без кропа и без растягивания favicon на весь кадр.
+    # Логотип ~половины высоты кадра: на Full HD не выглядит мелкой маркой.
+    logo = max(240, int(h) // 2)
     vf = (
-        f"scale='min(512,iw*2)':'min(512,ih*2)':force_original_aspect_ratio=decrease:flags=lanczos,"
+        f"scale={logo}:{logo}:force_original_aspect_ratio=decrease:flags=lanczos,"
         f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=0x10141c,"
         f"setsar=1,format=yuv420p"
     )
