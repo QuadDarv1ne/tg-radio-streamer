@@ -2,11 +2,17 @@
 from __future__ import annotations
 
 import json
+import time
 import urllib.error
 import urllib.request
 from typing import Any
 
-from .control_http import control_request_headers
+from .control_http import (
+    GET_RETRY_ATTEMPTS,
+    RETRYABLE_GATEWAY_STATUS,
+    control_request_headers,
+    format_worker_http_error,
+)
 
 
 class ControlSyncError(Exception):
@@ -36,23 +42,36 @@ class SyncRemoteController:
     ) -> dict[str, Any]:
         url = self._base + path
         data = json.dumps(body).encode("utf-8") if body is not None else None
-        req = urllib.request.Request(url, data=data, headers=self._headers(), method=method)
         wait = self._timeout if timeout is None else timeout
-        try:
-            with urllib.request.urlopen(req, timeout=wait) as resp:
-                text = resp.read().decode("utf-8", errors="replace")
-        except urllib.error.HTTPError as exc:
-            text = exc.read().decode("utf-8", errors="replace")
+        attempts = GET_RETRY_ATTEMPTS if method == "GET" else 1
+        text = ""
+        for attempt in range(attempts):
+            req = urllib.request.Request(url, data=data, headers=self._headers(), method=method)
             try:
-                detail = json.loads(text).get("detail", text)
-            except ValueError:
-                detail = text
-            raise ControlSyncError(f"воркер ответил {exc.code}: {str(detail)[:200]}") from exc
-        except urllib.error.URLError as exc:
-            raise ControlSyncError(f"воркер недоступен ({url}): {exc.reason}") from exc
-        except TimeoutError as exc:
-            hint = " Запрос мог всё же выполниться — проверьте /status." if method != "GET" else ""
-            raise ControlSyncError(f"воркер недоступен ({url}): таймаут.{hint}") from exc
+                with urllib.request.urlopen(req, timeout=wait) as resp:
+                    text = resp.read().decode("utf-8", errors="replace")
+                break
+            except urllib.error.HTTPError as exc:
+                text = exc.read().decode("utf-8", errors="replace")
+                try:
+                    detail = json.loads(text).get("detail", text)
+                except ValueError:
+                    detail = text
+                if (
+                    method == "GET"
+                    and exc.code in RETRYABLE_GATEWAY_STATUS
+                    and attempt < attempts - 1
+                ):
+                    time.sleep(1.5 * (attempt + 1))
+                    continue
+                raise ControlSyncError(
+                    format_worker_http_error(exc.code, str(detail), self._base)
+                ) from exc
+            except urllib.error.URLError as exc:
+                raise ControlSyncError(f"воркер недоступен ({url}): {exc.reason}") from exc
+            except TimeoutError as exc:
+                hint = " Запрос мог всё же выполниться — проверьте /status." if method != "GET" else ""
+                raise ControlSyncError(f"воркер недоступен ({url}): таймаут.{hint}") from exc
         if not text:
             return {}
         try:

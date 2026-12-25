@@ -25,6 +25,23 @@ def control_token_valid(headers: Mapping[str, Any], expected: str) -> bool:
     return secrets.compare_digest(supplied, expected)
 
 
+RETRYABLE_GATEWAY_STATUS = frozenset({502, 503, 504})
+GET_RETRY_ATTEMPTS = 3
+
+
+def format_worker_http_error(status: int, detail: str, base_url: str) -> str:
+    msg = f"воркер ответил {status}: {str(detail)[:200]}"
+    if status not in RETRYABLE_GATEWAY_STATUS:
+        return msg
+    if "loca.lt" in (base_url or ""):
+        return (
+            f"{msg}\n"
+            "<i>Туннель localtunnel иногда отдаёт 502 — подождите 10–20 с и повторите. "
+            "Держите окно watcher открытым.</i>"
+        )
+    return f"{msg}\n<i>Шлюз до воркера временно недоступен — повторите через несколько секунд.</i>"
+
+
 def default_control_timeout(base_url: str, env_value: str | None = None) -> float:
     """Сколько ждать ответ воркера (сек). loca.lt и POST /start часто >10 с."""
     if env_value:

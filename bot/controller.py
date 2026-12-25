@@ -5,6 +5,7 @@ LocalController (прямые вызовы), на Vercel/Netlify — RemoteContr
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from abc import ABC, abstractmethod
@@ -12,7 +13,12 @@ from typing import Any
 
 import aiohttp
 
-from .control_http import control_request_headers
+from .control_http import (
+    GET_RETRY_ATTEMPTS,
+    RETRYABLE_GATEWAY_STATUS,
+    control_request_headers,
+    format_worker_http_error,
+)
 from .text_commands import OFFLINE_MESSAGE
 
 log = logging.getLogger(__name__)
@@ -125,26 +131,37 @@ class RemoteController(Controller):
         timeout: aiohttp.ClientTimeout | None = None,
     ) -> dict[str, Any]:
         url = self._base + path
+        attempts = GET_RETRY_ATTEMPTS if method == "GET" else 1
         try:
             async with aiohttp.ClientSession() as session:
-                async with session.request(
-                    method, url, json=body, headers=self._headers, timeout=timeout or self._timeout
-                ) as resp:
-                    text = await resp.text()
-                    if resp.status == 200:
-                        if not text:
-                            return {}
+                for attempt in range(attempts):
+                    async with session.request(
+                        method, url, json=body, headers=self._headers, timeout=timeout or self._timeout
+                    ) as resp:
+                        text = await resp.text()
+                        if resp.status == 200:
+                            if not text:
+                                return {}
+                            try:
+                                return json.loads(text)
+                            except ValueError as exc:
+                                raise ControllerError(
+                                    f"воркер вернул некорректный ответ: {text[:200]}"
+                                ) from exc
                         try:
-                            return json.loads(text)
-                        except ValueError as exc:
-                            raise ControllerError(
-                                f"воркер вернул некорректный ответ: {text[:200]}"
-                            ) from exc
-                    try:
-                        detail = json.loads(text).get("detail", text)
-                    except ValueError:
-                        detail = text
-                    raise ControllerError(f"воркер ответил {resp.status}: {str(detail)[:200]}")
+                            detail = json.loads(text).get("detail", text)
+                        except ValueError:
+                            detail = text
+                        if (
+                            method == "GET"
+                            and resp.status in RETRYABLE_GATEWAY_STATUS
+                            and attempt < attempts - 1
+                        ):
+                            await asyncio.sleep(1.5 * (attempt + 1))
+                            continue
+                        raise ControllerError(
+                            format_worker_http_error(resp.status, str(detail), self._base)
+                        )
         except (TimeoutError, aiohttp.ClientError) as exc:
             hint = ""
             if isinstance(exc, TimeoutError) and method != "GET":
