@@ -26,6 +26,7 @@ except ImportError:
     pass
 
 from bot.config import split_ids  # noqa: E402
+from bot.stations import STATIONS  # noqa: E402
 from bot.worker_monitor import probe_worker  # noqa: E402
 from streamer.version import __version__  # noqa: E402
 
@@ -113,6 +114,21 @@ def run_checks() -> tuple[list[dict], int]:
     webhook = os.getenv("WEBHOOK_SECRET", "")
     if control_url or webhook:
         add("WEBHOOK_SECRET", bool(webhook), "задан" if webhook else "пуст (нужен для Vercel/Netlify)")
+
+    art_dir = os.path.join(data_dir, "art")
+    n_art = 0
+    if os.path.isdir(art_dir):
+        n_art = sum(
+            1
+            for name in os.listdir(art_dir)
+            if name.lower().endswith((".jpg", ".jpeg", ".png", ".webp"))
+        )
+    need = len(STATIONS)
+    add(
+        "station_art",
+        n_art >= need,
+        f"{n_art}/{need} обложек в {art_dir} (make art / fetch_station_art.py)",
+    )
 
     return rows, failures
 

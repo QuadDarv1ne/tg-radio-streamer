@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""Скачать обложки станций в data/art/ (1280×720 JPEG для стрима).
+
+  python scripts/fetch_station_art.py
+  python scripts/fetch_station_art.py --size 1280x720 --ids rp_main,evropa_plus
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from bot.stations import STATIONS, Station  # noqa: E402
+
+UA = "tg-radio-streamer/art-fetch"
+DEFAULT_SIZE = "1280x720"
+
+
+def _image_ext(data: bytes) -> str:
+    if data.startswith(b"\xff\xd8\xff"):
+        return ".jpg"
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return ".gif"
+    if data.startswith(b"RIFF") and len(data) > 12 and data[8:12] == b"WEBP":
+        return ".webp"
+    if data.startswith(b"\x00\x00\x01\x00"):
+        return ".ico"
+    return ""
+
+
+def download(url: str, dest_dir: str) -> str:
+    """Скачать файл; вернуть путь к raw или пустую строку."""
+    if not url:
+        return ""
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    try:
+        with urllib.request.urlopen(req, timeout=45) as resp:
+            data = resp.read()
+        if len(data) < 200:
+            return ""
+        low = data[:256].lstrip().lower()
+        if low.startswith(b"<!doctype") or low.startswith(b"<html"):
+            return ""
+        ext = _image_ext(data) or ".bin"
+        if ext == ".bin":
+            return ""
+        path = os.path.join(dest_dir, f"raw{ext}")
+        with open(path, "wb") as fh:
+            fh.write(data)
+        return path
+    except (urllib.error.URLError, OSError, ValueError):
+        return ""
+
+
+def placeholder(st: Station, dest: str, size: str, ffmpeg: str) -> bool:
+    """Цветная заглушка без drawtext (на Windows ffmpeg часто падает на шрифтах)."""
+    w, h = size.split("x", 1)
+    hue = sum(ord(c) for c in st.id) % 60
+    cmd = [
+        ffmpeg,
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        f"color=c=0x1a2030:s={w}x{h}:r=1",
+        "-vf",
+        f"hue=h={hue}:s=0.35",
+        "-frames:v",
+        "1",
+        "-update",
+        "1",
+        dest,
+    ]
+    try:
+        subprocess.run(cmd, check=True, timeout=30)
+        return os.path.isfile(dest) and os.path.getsize(dest) > 500
+    except (subprocess.CalledProcessError, OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def normalize(ffmpeg: str, src: str, dest: str, size: str) -> bool:
+    w, h = size.split("x", 1)
+    vf = (
+        f"scale={w}:{h}:force_original_aspect_ratio=increase,"
+        f"crop={w}:{h},"
+        f"setsar=1"
+    )
+    cmd = [
+        ffmpeg,
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-i",
+        src,
+        "-vf",
+        vf,
+        "-frames:v",
+        "1",
+        "-q:v",
+        "2",
+        "-update",
+        "1",
+        dest,
+    ]
+    try:
+        subprocess.run(cmd, check=True, timeout=120)
+        return os.path.isfile(dest) and os.path.getsize(dest) > 500
+    except (subprocess.CalledProcessError, OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def fetch_one(st: Station, out_dir: str, size: str, ffmpeg: str, *, skip_existing: bool) -> str:
+    final = os.path.join(out_dir, f"{st.id}.jpg")
+    if skip_existing and os.path.isfile(final) and os.path.getsize(final) > 500:
+        return "skip"
+    with tempfile.TemporaryDirectory() as tmp:
+        raw = download(st.artwork_url, tmp)
+        if not raw:
+            if placeholder(st, final, size, ffmpeg):
+                return "placeholder"
+            return "fail"
+        if normalize(ffmpeg, raw, final, size):
+            return "ok"
+        if placeholder(st, final, size, ffmpeg):
+            return "placeholder"
+    return "fail"
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--data-dir", default=os.getenv("DATA_DIR", "data"))
+    parser.add_argument("--size", default=os.getenv("STATION_ART_SIZE", DEFAULT_SIZE))
+    parser.add_argument("--ffmpeg", default=os.getenv("FFMPEG_BIN", "ffmpeg"))
+    parser.add_argument("--ids", default="", help="только эти id через запятую")
+    parser.add_argument(
+        "--skip-existing",
+        action="store_true",
+        help="не трогать станции, у которых уже есть data/art/<id>.jpg",
+    )
+    parser.add_argument(
+        "--placeholder-only",
+        action="store_true",
+        help="сразу сгенерировать заглушку (быстро, без скачивания)",
+    )
+    args = parser.parse_args()
+
+    out_dir = os.path.join(args.data_dir, "art")
+    os.makedirs(out_dir, exist_ok=True)
+    want = {x.strip() for x in args.ids.split(",") if x.strip()}
+    stations = [s for s in STATIONS if not want or s.id in want]
+
+    ok = fail = skip = 0
+    for st in stations:
+        if args.placeholder_only:
+            final = os.path.join(out_dir, f"{st.id}.jpg")
+            if args.skip_existing and os.path.isfile(final) and os.path.getsize(final) > 500:
+                result = "skip"
+            elif placeholder(st, final, args.size, args.ffmpeg):
+                result = "placeholder"
+            else:
+                result = "fail"
+        else:
+            result = fetch_one(st, out_dir, args.size, args.ffmpeg, skip_existing=args.skip_existing)
+        mark = {"ok": "[OK]", "placeholder": "[~~]", "fail": "[!!]", "skip": "[—]"}[result]
+        if result == "fail":
+            fail += 1
+        elif result == "skip":
+            skip += 1
+        else:
+            ok += 1
+        print(f"{mark} {st.id}", flush=True)
+    print(f"\nГотово: {ok} новых, пропущено: {skip}, ошибок: {fail} ({out_dir})")
+    print("Перезапустите стримы (/source <id> или /play) чтобы обновить картинку.")
+    return 0 if fail == 0 else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -20,11 +20,14 @@ from streamer.version import __version__
 from .config import split_ids
 from .controller import Controller, ControllerError
 from .keyboards import main_keyboard as main_keyboard_dict
+from .keyboards import stations_keyboard as stations_keyboard_dict
 from .keyboards import targets_keyboard as targets_keyboard_dict
 from .log_format import format_target_log
 from .menu import BOT_MENU
 from .metrics_format import format_metrics_summary
 from .presets import PRESET_SOURCES
+from .station_select import format_source_picked, stations_picker_text
+from .stations import STATION_BY_ID, STATIONS
 from .status_format import format_status
 from .text_commands import HELP_TEXT
 from .validation import check_name, check_rtmp
@@ -57,6 +60,12 @@ def main_keyboard() -> InlineKeyboardMarkup:
 
 def targets_keyboard(st: dict) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup.model_validate(targets_keyboard_dict(st))
+
+
+def stations_keyboard(st: dict, page: int = 0) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup.model_validate(
+        stations_keyboard_dict(page=page, current_source=st.get("source", ""))
+    )
 
 
 async def _edit_or_answer(message: Message, text: str, reply_markup: InlineKeyboardMarkup | None = None) -> None:
@@ -172,11 +181,24 @@ async def cmd_logs(message: Message, command: CommandObject, controller: Control
     await message.answer(format_target_log(name, text))
 
 
+async def cmd_radio(message: Message, controller: Controller) -> None:
+    st = await controller.status()
+    await message.answer(
+        stations_picker_text(st.get("source", ""), 0),
+        reply_markup=stations_keyboard(st, 0),
+    )
+
+
 async def cmd_source(message: Message, command: CommandObject, controller: Controller) -> None:
     arg = (command.args or "").strip()
     if not arg:
-        presets = "\n".join(f"• <code>{key}</code> — {title}" for key, (title, _) in PRESET_SOURCES.items())
-        await message.answer("Пресеты:\n" + presets + "\n\nИли прямой URL: <code>/source https://…</code>")
+        preset_lines = "\n".join(f"• <code>{s.id}</code> — {s.title}" for s in STATIONS[:8])
+        await message.answer(
+            f"📻 Каталог из {len(PRESET_SOURCES)} пресетов. "
+            "Удобнее: <code>/radio</code> или кнопка «Радиостанции».\n\n"
+            f"Примеры:\n{preset_lines}\n…\n\n"
+            "Прямой URL: <code>/source https://…</code>"
+        )
         return
     url = PRESET_SOURCES.get(arg, (None, arg))[1]
     st = await controller.set_source(url)
@@ -246,6 +268,41 @@ async def cb_stop_one(cb: CallbackQuery, controller: Controller) -> None:
     await cb.answer(f"Останавливаю {name}…")
 
 
+async def cb_stations_open(cb: CallbackQuery, controller: Controller) -> None:
+    st = await controller.status()
+    if cb.message:
+        await _edit_or_answer(
+            cb.message,
+            stations_picker_text(st.get("source", ""), 0),
+            stations_keyboard(st, 0),
+        )
+    await cb.answer()
+
+
+async def cb_stations_page(cb: CallbackQuery, controller: Controller) -> None:
+    page = int((cb.data or "r:p:0")[4:])
+    st = await controller.status()
+    if cb.message:
+        await _edit_or_answer(
+            cb.message,
+            stations_picker_text(st.get("source", ""), page),
+            stations_keyboard(st, page),
+        )
+    await cb.answer()
+
+
+async def cb_station_pick(cb: CallbackQuery, controller: Controller) -> None:
+    station_id = (cb.data or "")[4:]
+    if station_id not in STATION_BY_ID:
+        await cb.answer("Неизвестная станция", show_alert=True)
+        return
+    picked = STATION_BY_ID[station_id]
+    status = await controller.set_source(picked.url)
+    if cb.message:
+        await _edit_or_answer(cb.message, format_source_picked(station_id, status), main_keyboard())
+    await cb.answer(f"📻 {picked.title[:40]}")
+
+
 # ---------- ошибки ----------
 
 
@@ -292,6 +349,7 @@ def build_dispatcher(controller: Controller) -> Dispatcher:
     router.message.register(cmd_targets, Command("targets"))
     router.message.register(cmd_add, Command("add"))
     router.message.register(cmd_remove, Command("remove"))
+    router.message.register(cmd_radio, Command("radio"))
     router.message.register(cmd_source, Command("source"))
     router.message.register(cmd_logs, Command("logs"))
     router.message.register(cmd_summary, Command("summary"))
@@ -303,8 +361,11 @@ def build_dispatcher(controller: Controller) -> Dispatcher:
     router.callback_query.register(cb_reload, F.data == "rld")
     router.callback_query.register(cb_targets, F.data == "tg")
     router.callback_query.register(cb_start_stop_all, F.data.in_({"st:all", "sp:all"}))
-    router.callback_query.register(cb_start_one, F.data.startswith("st:"))
-    router.callback_query.register(cb_stop_one, F.data.startswith("sp:"))
+    router.callback_query.register(cb_stations_open, F.data == "rad")
+    router.callback_query.register(cb_stations_page, F.data.startswith("r:p:"))
+    router.callback_query.register(cb_station_pick, F.data.startswith("r:s:"))
+    router.callback_query.register(cb_start_one, F.data.startswith("st:") & (F.data != "st:all"))
+    router.callback_query.register(cb_stop_one, F.data.startswith("sp:") & (F.data != "sp:all"))
 
     router.errors.register(on_error)
     dp.include_router(router)

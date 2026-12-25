@@ -45,9 +45,18 @@ def build_args(
 
     if video_mode in ("black", "image"):
         # 1:v — видеодорожка (color/картинка), 0:a — радио
+        vfilters: list[str] = []
+        if video_mode == "image":
+            w, h = video_size.lower().split("x", 1)
+            vfilters.append(
+                f"scale={w}:{h}:force_original_aspect_ratio=increase,"
+                f"crop={w}:{h},"
+                f"setsar=1"
+            )
         args += [
             "-map", "1:v",
             "-map", "0:a",
+            *([] if not vfilters else ["-vf", ",".join(vfilters)]),
             "-c:v", "libx264",
             "-preset", "ultrafast",
             "-tune", "stillimage",

@@ -1,4 +1,4 @@
-.PHONY: test lint fmt check backup watch doctor
+.PHONY: test lint fmt check backup watch doctor art
 
 PYTHON ?= python
 
@@ -21,3 +21,7 @@ watch:
 
 doctor:
 	$(PYTHON) scripts/doctor.py
+
+art:
+	$(PYTHON) scripts/fetch_station_art.py --skip-existing
+	$(PYTHON) scripts/fetch_station_art.py --placeholder-only --skip-existing

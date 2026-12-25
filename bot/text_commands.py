@@ -6,11 +6,13 @@ import html
 from streamer.version import __version__
 
 from .control_sync import ControlSyncError, SyncRemoteController
-from .keyboards import main_keyboard, targets_keyboard
+from .keyboards import main_keyboard, stations_keyboard, targets_keyboard
 from .log_format import format_target_log
 from .metrics_format import format_metrics_summary
 from .presets import PRESET_SOURCES
 from .reply import BotReply
+from .station_select import stations_picker_text
+from .stations import STATIONS
 from .status_format import format_status
 from .validation import check_name, check_rtmp
 
@@ -27,7 +29,8 @@ HELP_TEXT = (
     "/targets — список целей с кнопками ▶️/⏹️\n"
     "/add — добавить цель или сменить ключ: <code>/add имя rtmps://…</code>\n"
     "/remove — удалить цель: <code>/remove имя</code>\n"
-    "/source — сменить радио (пресеты: paradise, paradise-128, paradise-flac)\n"
+    "/radio — список станций с кнопками (или кнопка «Радиостанции»)\n"
+    "/source — сменить радио по id: <code>/source rp_main</code> или URL\n"
     "/logs — хвост лога цели: <code>/logs имя</code> или <code>/logs имя 30</code>\n"
     "/summary — краткая сводка (эфиры, рестарты, uptime)\n"
     "/reload — перечитать targets.json и source.txt с диска\n\n"
@@ -142,12 +145,24 @@ def handle_text_command(text: str, ctrl: SyncRemoteController | None) -> BotRepl
         c = require_controller(ctrl)
         return BotReply(format_target_log(name, c.target_log(name, lines)))
 
+    if text.startswith("/radio"):
+        st = ctrl.status() if ctrl else _offline_status()
+        return BotReply(
+            stations_picker_text(st.get("source", ""), 0),
+            stations_keyboard(page=0, current_source=st.get("source", "")),
+        )
+
     if text.startswith("/source"):
         parts = text.split(maxsplit=1)
         arg = parts[1].strip() if len(parts) > 1 else ""
         if not arg:
-            presets = "\n".join(f"• <code>{key}</code> — {title}" for key, (title, _) in PRESET_SOURCES.items())
-            return BotReply("Пресеты:\n" + presets + "\n\nИли прямой URL: <code>/source https://…</code>")
+            preset_lines = "\n".join(f"• <code>{s.id}</code> — {s.title}" for s in STATIONS[:8])
+            return BotReply(
+                f"📻 Каталог из {len(PRESET_SOURCES)} пресетов. "
+                "Удобнее: <code>/radio</code> или кнопка «Радиостанции».\n\n"
+                f"Примеры:\n{preset_lines}\n…\n\n"
+                "Прямой URL: <code>/source https://…</code>"
+            )
         url = PRESET_SOURCES.get(arg, (None, arg))[1]
         c = require_controller(ctrl)
         st = c.set_source(url)
@@ -158,5 +173,5 @@ def handle_text_command(text: str, ctrl: SyncRemoteController | None) -> BotRepl
 
     return BotReply(
         "Неизвестная команда. Доступны: /start, /help, /status, /targets, "
-        "/play, /stop, /add, /remove, /source, /logs, /summary, /reload."
+        "/play, /stop, /add, /remove, /radio, /source, /logs, /summary, /reload."
     )

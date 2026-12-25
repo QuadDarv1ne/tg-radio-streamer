@@ -1,0 +1,251 @@
+"""Каталог интернет-станций для /source и scripts/station_tui.py.
+
+Порядок списка STATIONS — номера 1…N в TUI (N/P листают по каталогу, не по избранному).
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True, slots=True)
+class Station:
+    id: str
+    title: str
+    genre: str
+    url: str
+    artwork_url: str = ""
+
+
+# Источники логотипов/обложек (scripts/fetch_station_art.py → data/art/<id>.jpg).
+RP_ART = "https://upload.wikimedia.org/wikipedia/en/8/8e/Radio_Paradise_logo.png"
+
+# Потоки проверены на https где возможно (Windows/ffmpeg чаще стабилен с TLS).
+STATIONS: tuple[Station, ...] = (
+    Station("rp_main", "Radio Paradise · Main Mix", "микс", "https://stream.radioparadise.com/aac-320", RP_ART),
+    Station(
+        "rp_mellow",
+        "Radio Paradise · Mellow Mix",
+        "спокойная",
+        "https://stream.radioparadise.com/mellow-128",
+        RP_ART,
+    ),
+    Station("rp_rock", "Radio Paradise · Rock Mix", "рок", "https://stream.radioparadise.com/rock-128", RP_ART),
+    Station("rp_global", "Radio Paradise · Global Mix", "мир", "https://stream.radioparadise.com/global-128", RP_ART),
+    Station(
+        "rp_aac",
+        "Radio Paradise · AAC 320",
+        "высокое качество",
+        "https://stream.radioparadise.com/aac-320",
+        RP_ART,
+    ),
+    Station(
+        "evropa_plus",
+        "Европа Плюс",
+        "русская эстрада",
+        "https://europaplus.hostingradio.ru:8014/europaplus320.mp3",
+        "https://europaplus.ru/local/templates/europaplus/images/logo.png",
+    ),
+    Station(
+        "avtoradio",
+        "Авторадио",
+        "русская эстрада",
+        "https://avtoradio.hostingradio.ru:8000/avtoradio128.mp3",
+        "https://www.avtoradio.ru/favicon.ico",
+    ),
+    Station(
+        "romantika",
+        "Радио Романтика",
+        "романтика",
+        "https://radio-holding.ru:9000/romantika128.mp3",
+        "https://romantika.ru/favicon.ico",
+    ),
+    Station(
+        "vera",
+        "Радио Вера",
+        "христианское",
+        "https://radiovera.ru:8000/radiovera_128",
+        "https://radiovera.ru/favicon.ico",
+    ),
+    Station(
+        "maria",
+        "Радио Мария",
+        "христианское",
+        "https://radiovera.ru:8000/radio_maria_128",
+        "https://radio-marija.ru/favicon.ico",
+    ),
+    Station(
+        "dorognoe",
+        "Дорожное радио",
+        "русская эстрада",
+        "https://dorognoe.hostingradio.ru:8000/dorognoe",
+        "https://dorognoe.ru/favicon.ico",
+    ),
+    Station(
+        "chanson",
+        "Радио Шансон",
+        "шансон",
+        "https://chanson.hostingradio.ru:8041/chanson128.mp3",
+        "https://chanson.ru/favicon.ico",
+    ),
+    Station(
+        "hit_fm",
+        "Хит FM",
+        "русская эстрада",
+        "https://hitfm.hostingradio.ru:8030/hitfm128.mp3",
+        "https://www.hitfm.ru/favicon.ico",
+    ),
+    Station(
+        "maximum",
+        "Радио MAXIMUM",
+        "рок",
+        "https://maximum.hostingradio.ru:8000/maximum128.mp3",
+        "https://maximum.ru/favicon.ico",
+    ),
+    Station(
+        "dfm",
+        "DFM",
+        "танцевальная",
+        "https://dfm.hostingradio.ru:8000/dfm128.mp3",
+        "https://dfm.ru/favicon.ico",
+    ),
+    Station(
+        "jazz_fm",
+        "Радио Jazz",
+        "джаз",
+        "https://jazzfm.hostingradio.ru:8000/jazzfm128.mp3",
+        "https://jazzfm.ru/favicon.ico",
+    ),
+    Station(
+        "retro_fm",
+        "Ретро FM",
+        "ретро",
+        "https://retro.hostingradio.ru:8040/retro128.mp3",
+        "https://retrofm.ru/favicon.ico",
+    ),
+    Station(
+        "montecarlo",
+        "Монте-Карло",
+        "джаз",
+        "https://montecarlo.hostingradio.ru:8000/montecarlo128.mp3",
+        "https://montecarlo.ru/favicon.ico",
+    ),
+    Station(
+        "soma_groovesalad",
+        "SomaFM · Groove Salad",
+        "чилл / эмбиент",
+        "https://ice1.somafm.com/groovesalad-128-mp3",
+        "https://somafm.com/img3/groovesalad-400.jpg",
+    ),
+    Station(
+        "soma_indiepop",
+        "SomaFM · Indie Pop",
+        "инди",
+        "https://ice1.somafm.com/indiepop-128-mp3",
+        "https://somafm.com/img3/indiepop-400.jpg",
+    ),
+    Station(
+        "soma_dronezone",
+        "SomaFM · Drone Zone",
+        "чилл / эмбиент",
+        "https://ice1.somafm.com/dronezone-128-mp3",
+        "https://somafm.com/img3/dronezone-400.jpg",
+    ),
+    Station(
+        "nashe",
+        "Наше Радио",
+        "рок",
+        "https://nashe1.hostingradio.ru/nashe-128.mp3",
+        "https://www.nashe.ru/favicon.ico",
+    ),
+    Station(
+        "record",
+        "Radio Record",
+        "танцевальная",
+        "https://radiorecord.hostingradio.ru/rr_320.mp3",
+        "https://www.radiorecord.ru/favicon.ico",
+    ),
+    Station(
+        "energy",
+        "Radio Energy",
+        "танцевальная",
+        "https://energy.hostingradio.ru:8040/energy128.mp3",
+        "https://energyfm.ru/favicon.ico",
+    ),
+    Station(
+        "loveradio",
+        "Love Radio",
+        "романтика",
+        "https://loveradio.hostingradio.ru:8000/loveradio128.mp3",
+        "https://loveradio.ru/favicon.ico",
+    ),
+    Station(
+        "orfey",
+        "Радио «Орфей»",
+        "классика",
+        "https://orfey.hostingradio.ru:8000/orfey128.mp3",
+        "https://orfey.ru/favicon.ico",
+    ),
+)
+
+STATION_BY_ID: dict[str, Station] = {s.id: s for s in STATIONS}
+
+_EXTRA_LEGACY: dict[str, Station] = {
+    "paradise-128": Station(
+        "paradise-128",
+        "Radio Paradise, AAC 128 kbps",
+        "высокое качество",
+        "https://stream.radioparadise.com/aac-128",
+        RP_ART,
+    ),
+    "paradise-flac": Station(
+        "paradise-flac",
+        "Radio Paradise, FLAC (перекодируется в AAC 256k)",
+        "высокое качество",
+        "https://stream.radioparadise.com/flac",
+        RP_ART,
+    ),
+}
+
+
+def station_for_source(url: str) -> Station | None:
+    """Найти станцию по URL потока (для обложки на стриме)."""
+    key = (url or "").strip()
+    if not key:
+        return None
+    for st in STATIONS:
+        if st.url == key:
+            return st
+    for st in _EXTRA_LEGACY.values():
+        if st.url == key:
+            return st
+    return None
+
+
+def station_label(st: Station) -> str:
+    return f"{st.title} — {st.genre}"
+
+
+def preset_entry(st: Station) -> tuple[str, str]:
+    return station_label(st), st.url
+
+
+def build_preset_sources() -> dict[str, tuple[str, str]]:
+    out: dict[str, tuple[str, str]] = {s.id: preset_entry(s) for s in STATIONS}
+    out["paradise"] = preset_entry(STATION_BY_ID["rp_aac"])
+    out["paradise-128"] = preset_entry(_EXTRA_LEGACY["paradise-128"])
+    out["paradise-flac"] = preset_entry(_EXTRA_LEGACY["paradise-flac"])
+    return out
+
+
+def catalog_index(station_id: str) -> int:
+    for i, s in enumerate(STATIONS):
+        if s.id == station_id:
+            return i
+    raise KeyError(station_id)
+
+
+def display_order(favorite_ids: set[str]) -> list[Station]:
+    """Избранные вверху (в порядке каталога), остальные ниже."""
+    fav = [s for s in STATIONS if s.id in favorite_ids]
+    rest = [s for s in STATIONS if s.id not in favorite_ids]
+    return fav + rest

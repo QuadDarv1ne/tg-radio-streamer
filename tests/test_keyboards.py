@@ -14,6 +14,42 @@ def test_main_keyboard_has_summary_button() -> None:
     assert "📈 Сводка" in texts
     assert any(btn.get("callback_data") == "sum" for row in kb["inline_keyboard"] for btn in row)
     assert any(btn.get("callback_data") == "rld" for row in kb["inline_keyboard"] for btn in row)
+    assert "📻 Радиостанции" in texts
+    assert any(btn.get("callback_data") == "rad" for row in kb["inline_keyboard"] for btn in row)
+
+
+def test_stations_keyboard_pagination() -> None:
+    from bot.keyboards import stations_keyboard
+
+    kb0 = stations_keyboard(page=0, current_source="")
+    c0 = [btn["callback_data"] for row in kb0["inline_keyboard"] for btn in row]
+    assert "r:p:1" in c0
+    kb2 = stations_keyboard(
+        page=2,
+        current_source="https://dfm.hostingradio.ru:8000/dfm128.mp3",
+    )
+    c2 = [btn["callback_data"] for row in kb2["inline_keyboard"] for btn in row]
+    assert "r:s:dfm" in c2
+    labels = [btn["text"] for row in kb2["inline_keyboard"] for btn in row]
+    assert any(text.startswith("✓") and "DFM" in text for text in labels)
+
+
+def test_callback_pick_station() -> None:
+    from bot.stations import STATION_BY_ID
+
+    url = STATION_BY_ID["rp_main"].url
+    st_after = {
+        "source": url,
+        "video_mode": "image",
+        "cover_station": "rp_main",
+        "worker_uptime": 1,
+        "targets": [],
+    }
+    ctrl = MagicMock(spec=SyncRemoteController)
+    ctrl.set_source.return_value = st_after
+    reply = handle_callback("r:s:rp_main", ctrl)
+    ctrl.set_source.assert_called_once_with(url)
+    assert "Radio Paradise" in reply.text
 
 
 def test_callback_sum_renders_summary() -> None:

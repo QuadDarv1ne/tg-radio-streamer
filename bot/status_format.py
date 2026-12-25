@@ -1,8 +1,10 @@
-"""Форматирование статуса воркера для Telegram (HTML). Только stdlib."""
+"""Форматирование статуса воркера для Telegram (HTML)."""
 from __future__ import annotations
 
 import html
 from typing import Any
+
+from .stations import STATION_BY_ID, station_for_source
 
 VIDEO_MODE_TITLE = {
     "black": "чёрный кадр",
@@ -26,13 +28,30 @@ def fmt_duration(seconds: int) -> str:
 
 
 def format_status(st: dict[str, Any]) -> str:
+    src_url = str(st.get("source", "?"))
+    station = station_for_source(src_url)
+    cover_id = st.get("cover_station") or (station.id if station else "")
+    video_line = VIDEO_MODE_TITLE.get(st.get("video_mode"), "?")
+    if st.get("video_mode") == "image" and cover_id:
+        cover_st = STATION_BY_ID.get(str(cover_id))
+        if cover_st:
+            video_line += f" ({html.escape(cover_st.title)})"
+
     lines = [
         "<b>🎚 Радио-стример</b>",
-        f"Источник: <code>{html.escape(str(st.get('source', '?')))}</code>",
-        f"Видео: {VIDEO_MODE_TITLE.get(st.get('video_mode'), '?')}",
-        f"Воркер работает: {fmt_duration(st.get('worker_uptime', 0))}",
-        "",
     ]
+    if station:
+        lines.append(
+            f"Станция: <b>{html.escape(station.title)}</b> <code>{html.escape(station.id)}</code>"
+        )
+    lines.append(f"Источник: <code>{html.escape(src_url)}</code>")
+    lines.extend(
+        [
+            f"Видео: {video_line}",
+            f"Воркер работает: {fmt_duration(st.get('worker_uptime', 0))}",
+            "",
+        ]
+    )
     targets: list[dict[str, Any]] = st.get("targets", [])
     if not targets:
         lines.append("Целей нет. Добавьте: <code>/add имя rtmps://…</code>")

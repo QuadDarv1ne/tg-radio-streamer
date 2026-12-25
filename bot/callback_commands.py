@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 from .control_sync import ControlSyncError, SyncRemoteController
-from .keyboards import main_keyboard, targets_keyboard
+from .keyboards import main_keyboard, stations_keyboard, targets_keyboard
 from .metrics_format import format_metrics_summary
 from .reply import BotReply
+from .station_select import format_source_picked, stations_picker_text
+from .stations import STATION_BY_ID
 from .status_format import format_status
 from .text_commands import require_controller
 from .validation import check_name
@@ -25,6 +27,30 @@ def handle_callback(data: str, ctrl: SyncRemoteController | None) -> BotReply:
     if data == "tg":
         st = _status_dict(ctrl)
         return BotReply(format_status(st), targets_keyboard(st))
+    if data == "rad":
+        st = _status_dict(ctrl)
+        return BotReply(
+            stations_picker_text(st.get("source", ""), 0),
+            stations_keyboard(page=0, current_source=st.get("source", "")),
+        )
+    if data.startswith("r:p:"):
+        page = int(data[4:])
+        st = _status_dict(ctrl)
+        return BotReply(
+            stations_picker_text(st.get("source", ""), page),
+            stations_keyboard(page=page, current_source=st.get("source", "")),
+        )
+    if data.startswith("r:s:"):
+        station_id = data[4:]
+        if station_id not in STATION_BY_ID:
+            raise ControlSyncError(f"Неизвестная станция: {station_id}")
+        c = require_controller(ctrl)
+        picked = STATION_BY_ID[station_id]
+        status = c.set_source(picked.url)
+        return BotReply(
+            format_source_picked(station_id, status),
+            main_keyboard(),
+        )
     if data == "st:all":
         c = require_controller(ctrl)
         return BotReply(format_status(c.start()), main_keyboard())

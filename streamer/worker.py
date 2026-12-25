@@ -24,6 +24,7 @@ from .fs_util import file_mtime
 from .log_util import tail_lines
 from .metrics import render_prometheus
 from .notify import Notifier
+from .station_art import resolve_video_cover
 from .targets import Target, TargetStore, parse_seed
 from .version import __version__
 
@@ -230,13 +231,19 @@ class StreamerWorker:
             if old.is_running():
                 await old.stop()
             old.cleanup()
+        video_mode, video_image, _cover_id = resolve_video_cover(
+            self.source,
+            self.cfg.data_dir,
+            cfg_video_mode=self.cfg.video_mode,
+            cfg_video_image=self.cfg.video_image,
+        )
         args = [
             self.cfg.ffmpeg_bin,
             *build_args(
                 source_url=self.source,
                 target_url=target.url,
-                video_mode=self.cfg.video_mode,
-                video_image=self.cfg.video_image,
+                video_mode=video_mode,
+                video_image=video_image,
                 video_size=self.cfg.video_size,
                 video_fps=self.cfg.video_fps,
                 video_bitrate=self.cfg.video_bitrate,
@@ -407,10 +414,17 @@ class StreamerWorker:
                     "last_error": last_error[-200:],
                 }
             )
+        eff_mode, _, cover_id = resolve_video_cover(
+            self.source,
+            self.cfg.data_dir,
+            cfg_video_mode=self.cfg.video_mode,
+            cfg_video_image=self.cfg.video_image,
+        )
         return {
             "ok": True,
             "source": self.source,
-            "video_mode": self.cfg.video_mode,
+            "video_mode": eff_mode,
+            "cover_station": cover_id,
             "worker_uptime": int(time.monotonic() - self._started_at),
             "targets": targets,
         }

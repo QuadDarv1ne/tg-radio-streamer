@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from bot.config import split_ids
 from bot.handlers import format_status
+from bot.stations import STATION_BY_ID
 
 
 def test_split_ids_skips_garbage() -> None:
@@ -89,6 +90,21 @@ def test_cmd_source_escapes_url() -> None:
     asyncio.run(cmd_source(msg, _Command(), _Controller()))
     assert "a=1&amp;b=&lt;2&gt;" in msg.answers[0]
     assert "a=1&b=<2>" not in msg.answers[0]
+
+
+def test_format_status_includes_station_name() -> None:
+    dfm = STATION_BY_ID["dfm"]
+    text = format_status(
+        {
+            "source": dfm.url,
+            "video_mode": "image",
+            "cover_station": "dfm",
+            "worker_uptime": 0,
+            "targets": [],
+        }
+    )
+    assert "dfm" in text and "DFM" in text
+    assert "статичная картинка" in text
 
 
 def test_format_status_escapes_html() -> None:
