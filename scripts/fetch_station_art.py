@@ -19,7 +19,10 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from bot.stations import STATIONS, Station  # noqa: E402
 
-UA = "tg-radio-streamer/art-fetch"
+UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+)
 DEFAULT_SIZE = "1280x720"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUNDLED_DIR = os.path.join(ROOT, "assets", "station_art")
@@ -29,6 +32,9 @@ def copy_bundled(st: Station, dest_jpg: str) -> bool:
     """Локальный резерв из репозитория (assets/station_art/<id>.jpg)."""
     src = os.path.join(BUNDLED_DIR, f"{st.id}.jpg")
     if not os.path.isfile(src):
+        return False
+    # Старый общий плейсхолдер Radio Paradise, ошибочно размноженный на все станции.
+    if os.path.getsize(src) == 121230:
         return False
     try:
         shutil.copy2(src, dest_jpg)
@@ -57,9 +63,9 @@ def download(url: str, dest_dir: str) -> str:
         return ""
     req = urllib.request.Request(url, headers={"User-Agent": UA})
     try:
-        with urllib.request.urlopen(req, timeout=45) as resp:
+        with urllib.request.urlopen(req, timeout=6) as resp:
             data = resp.read()
-        if len(data) < 200:
+        if len(data) < 80:
             return ""
         low = data[:256].lstrip().lower()
         if low.startswith(b"<!doctype") or low.startswith(b"<html"):
@@ -104,12 +110,90 @@ def placeholder(st: Station, dest: str, size: str, ffmpeg: str) -> bool:
         return False
 
 
+def _origin(url: str) -> str:
+    from urllib.parse import urlparse
+
+    p = urlparse(url)
+    if p.scheme in ("http", "https") and p.netloc:
+        return f"{p.scheme}://{p.netloc}"
+    return ""
+
+
+STATION_SITES: dict[str, str] = {
+    "rp_main": "https://radioparadise.com",
+    "rp_aac": "https://radioparadise.com",
+    "rp_mellow": "https://radioparadise.com",
+    "rp_rock": "https://radioparadise.com",
+    "rp_global": "https://radioparadise.com",
+    "soma_groovesalad": "https://somafm.com",
+    "soma_indiepop": "https://somafm.com",
+    "soma_dronezone": "https://somafm.com",
+    "evropa_plus": "https://europaplus.ru",
+    "avtoradio": "https://www.avtoradio.ru",
+    "romantika": "https://romantika.ru",
+    "vera": "https://radiovera.ru",
+    "maria": "https://radio-marija.ru",
+    "dorognoe": "https://dorognoe.ru",
+    "chanson": "https://chanson.ru",
+    "hit_fm": "https://www.hitfm.ru",
+    "maximum": "https://maximum.ru",
+    "dfm": "https://dfm.ru",
+    "jazz_fm": "https://jazzfm.ru",
+    "retro_fm": "https://retrofm.ru",
+    "montecarlo": "https://montecarlo.ru",
+    "nashe": "https://www.nashe.ru",
+    "record": "https://www.radiorecord.ru",
+    "energy": "https://www.energyfm.ru",
+    "loveradio": "https://www.loveradio.ru",
+    "orfey": "https://orfey.ru",
+}
+
+
+def artwork_candidates(st: Station) -> list[str]:
+    """Основной URL, apple-touch-icon сайта и og:image с главной."""
+    seen: set[str] = set()
+    out: list[str] = []
+
+    def add(url: str) -> None:
+        url = (url or "").strip()
+        if url and url not in seen:
+            seen.add(url)
+            out.append(url)
+
+    origin = STATION_SITES.get(st.id, "")
+    host = origin.split("://", 1)[-1] if origin else ""
+    art = st.artwork_url or ""
+    # Сначала крупные/стабильные источники: сайт станции часто зависает на favicon.ico.
+    if art and not art.endswith("favicon.ico") and "wikimedia.org" not in art:
+        add(art)
+    if host:
+        add(f"https://www.google.com/s2/favicons?domain={host}&sz=256")
+        add(f"https://www.google.com/s2/favicons?domain={host}&sz=128")
+    if origin:
+        add(origin + "/apple-touch-icon.png")
+    if art:
+        add(art)
+    return out
+
+
+def _download_bytes(url: str) -> bytes:
+    if not url:
+        return b""
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "*/*"})
+    try:
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            return resp.read()
+    except (urllib.error.URLError, OSError, ValueError):
+        return b""
+
+
 def normalize(ffmpeg: str, src: str, dest: str, size: str) -> bool:
     w, h = size.split("x", 1)
+    # Вписать логотип целиком, без кропа и без растягивания favicon на весь кадр.
     vf = (
-        f"scale={w}:{h}:force_original_aspect_ratio=increase,"
-        f"crop={w}:{h},"
-        f"setsar=1"
+        f"scale='min(512,iw*2)':'min(512,ih*2)':force_original_aspect_ratio=decrease:flags=lanczos,"
+        f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=0x10141c,"
+        f"setsar=1,format=yuv420p"
     )
     cmd = [
         ffmpeg,
@@ -141,7 +225,11 @@ def fetch_one(st: Station, out_dir: str, size: str, ffmpeg: str, *, skip_existin
     if skip_existing and os.path.isfile(final) and os.path.getsize(final) > 12_000:
         return "skip"
     with tempfile.TemporaryDirectory() as tmp:
-        raw = download(st.artwork_url, tmp)
+        raw = ""
+        for url in artwork_candidates(st):
+            raw = download(url, tmp)
+            if raw:
+                break
         if not raw:
             if copy_bundled(st, final):
                 return "bundled"
@@ -149,6 +237,12 @@ def fetch_one(st: Station, out_dir: str, size: str, ffmpeg: str, *, skip_existin
                 return "placeholder"
             return "fail"
         if normalize(ffmpeg, raw, final, size):
+            bundled = os.path.join(BUNDLED_DIR, f"{st.id}.jpg")
+            try:
+                os.makedirs(BUNDLED_DIR, exist_ok=True)
+                shutil.copy2(final, bundled)
+            except OSError:
+                pass
             return "ok"
         if copy_bundled(st, final):
             return "bundled"

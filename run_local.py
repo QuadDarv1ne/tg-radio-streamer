@@ -37,6 +37,7 @@ async def main() -> None:
 
     install_windows_proactor_exception_handler(asyncio.get_running_loop())
     worker = StreamerWorker(WorkerConfig())
+    await worker.notifier.probe_admins()
     await worker.autostart()
 
     bot = Bot(bcfg.bot_token, default=DefaultBotProperties(parse_mode="HTML"))

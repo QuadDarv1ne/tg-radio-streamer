@@ -4,10 +4,12 @@ from bot import source_verify
 from bot.stations import catalog_stations, default_station
 
 
-def test_catalog_excludes_avtoradio() -> None:
+def test_catalog_includes_restored_stations() -> None:
     ids = {s.id for s in catalog_stations()}
-    assert "avtoradio" not in ids
     assert "rp_main" in ids
+    assert "avtoradio" in ids
+    assert "record" in ids
+    assert "retro_fm" in ids
 
 
 def test_default_station_is_hq_aac() -> None:

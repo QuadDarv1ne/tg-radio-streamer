@@ -6,6 +6,26 @@ from unittest.mock import patch
 from streamer.notify import Notifier
 
 
+def test_notifier_sends_first_alert_soon_after_boot(monkeypatch) -> None:
+    """После перезагрузки Windows monotonic < cooldown — первое уведомление всё равно должно уйти."""
+    monkeypatch.setattr("streamer.notify.time.monotonic", lambda: 12.0)
+    sent: list[str] = []
+
+    async def run() -> None:
+        n = Notifier("token", {111}, cooldown=600.0)
+
+        async def _fake_send(text: str) -> None:
+            sent.append(text)
+
+        n._send = _fake_send  # type: ignore[method-assign]
+        n.notify("down:tg", "упало")
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+
+    asyncio.run(run())
+    assert sent == ["упало"]
+
+
 def test_notifier_retries_without_html_on_400() -> None:
     calls: list[dict] = []
 

@@ -65,13 +65,13 @@ def kill_process_tree(pid: int) -> None:
         pass
 
 
-def kill_orphan_ffmpeg_publishers(rtmp_url: str) -> None:
+def kill_orphan_ffmpeg_publishers(rtmp_url: str) -> int:
     """Снять «зомби»-ffmpeg после scoop-shim: воркер видит exit, процесс ещё стримит."""
     if os.name != "nt":
-        return
+        return 0
     key = rtmp_publisher_match_key(rtmp_url)
     if not key:
-        return
+        return 0
     ps = (
         "Get-CimInstance Win32_Process -Filter \"Name='ffmpeg.exe'\" | "
         f"Where-Object {{ $_.CommandLine -like '*{key}*' }} | "
@@ -83,10 +83,13 @@ def kill_orphan_ffmpeg_publishers(rtmp_url: str) -> None:
         text=True,
         check=False,
     )
+    killed = 0
     for line in out.stdout.splitlines():
         line = line.strip()
         if line.isdigit():
             kill_process_tree(int(line))
+            killed += 1
+    return killed
 
 
 def mask_url(url: str) -> str:
@@ -119,9 +122,11 @@ class FFmpegProcess:
         self.crashed = False
         self._log_fh = None
         self.spawn_pid: int | None = None
+        self._exit_code: int | None = None
 
     async def spawn(self) -> None:
         self.stop_requested = False
+        self._exit_code = None
         log.info("[%s] запускаю ffmpeg", self.name)
         os.makedirs(os.path.dirname(self.log_path) or ".", exist_ok=True)
         self._log_fh = open(self.log_path, "ab")
@@ -157,7 +162,11 @@ class FFmpegProcess:
 
     @property
     def returncode(self) -> int | None:
-        return self.proc.returncode if self.proc else None
+        if self.proc is not None and self.proc.returncode is not None:
+            return self.proc.returncode
+        if self.proc is not None:
+            return None
+        return self._exit_code
 
     def uptime(self) -> int:
         if self.started_at and self.is_running():
@@ -183,12 +192,15 @@ class FFmpegProcess:
         """Дождаться asyncio-transport и закрыть лог (важно на Windows Proactor)."""
         if self.proc is not None:
             await self.proc.wait()
+            self._exit_code = self.proc.returncode
             if os.name == "nt":
                 await asyncio.sleep(0)
             self.proc = None
         self.cleanup()
 
     def cleanup(self) -> None:
+        if self.proc is not None and self.proc.returncode is not None:
+            self._exit_code = self.proc.returncode
         self.proc = None
         if self._log_fh is not None:
             try:
@@ -324,8 +336,12 @@ class StreamerWorker:
     async def _spawn_fanout(self, targets: list[Target]) -> None:
         if len(targets) < 2:
             raise ValueError("fanout: нужно минимум 2 цели")
+        killed = 0
         for t in targets:
-            kill_orphan_ffmpeg_publishers(t.url)
+            killed += kill_orphan_ffmpeg_publishers(t.url)
+        if killed:
+            log.info("fanout: снял лишние ffmpeg (%s), жду освобождения RTMP", killed)
+            await asyncio.sleep(1.0)
         names = tuple(sorted(t.name for t in targets))
         urls = [t.url for t in targets]
         args = [
@@ -369,10 +385,18 @@ class StreamerWorker:
         while True:
             try:
                 result = await self.probe_stations_catalog()
+                rows = result.get("stations", [])
+                failed = [
+                    str(row.get("id"))
+                    for row in rows
+                    if not row.get("ok") and not row.get("inconclusive")
+                ]
+                extra = f"; недоступны: {', '.join(failed)}" if failed else ""
                 log.info(
-                    "Автопроверка станций: %s/%s доступны",
-                    len(result.get("stations", [])) - result.get("failures", 0),
-                    len(result.get("stations", [])),
+                    "Автопроверка станций: %s/%s доступны%s",
+                    len(rows) - result.get("failures", 0),
+                    len(rows),
+                    extra,
                 )
             except Exception:  # noqa: BLE001
                 log.exception("Ошибка автопроверки станций")
@@ -465,8 +489,14 @@ class StreamerWorker:
                 kill_process_tree(old.spawn_pid)
             await old.release()
         # scoop-shim на Windows: «мёртвый» asyncio-процесс, живой ffmpeg — дубли ломают картинку в Telegram
+        killed = 0
         if not (old and old.is_running()):
-            kill_orphan_ffmpeg_publishers(target.url)
+            killed = kill_orphan_ffmpeg_publishers(target.url)
+        # Telegram держит ingest ещё секунду после обрыва/-10053 или снятия зомби-ffmpeg.
+        if killed or (old is not None and not old.is_running()):
+            if killed:
+                log.info("[%s] снял лишние ffmpeg (%s), жду освобождения RTMP", target.name, killed)
+            await asyncio.sleep(1.0)
         if self._fanout_names:
             await self._stop_all_stream_procs()
         args = [
@@ -746,16 +776,22 @@ class StreamerWorker:
         if proc is not None and not proc.stop_requested:
             proc.restarts += 1
             proc.crashed = True
+            exit_code = proc.returncode
+            last_error = proc.last_error
             await proc.release()
+            if exit_code is None:
+                exit_code = proc.returncode
+            detail = f"; {last_error}" if last_error else ""
             log.warning(
-                "[fanout] ffmpeg завершился (код %s), рестартов: %s",
-                proc.returncode,
+                "[fanout] ffmpeg завершился (код %s), рестартов: %s%s",
+                exit_code,
                 proc.restarts,
+                detail,
             )
             for n in enabled_key:
                 self.notifier.notify(
                     f"down:{n}",
-                    f"🔴 Цель <b>{n}</b>: процесс упал (код {proc.returncode}). Перезапускаю.",
+                    f"🔴 Цель <b>{n}</b>: процесс упал (код {exit_code}). Перезапускаю.",
                 )
         wait = self._backoff.get(enabled_key[0], 0.0)
         if enabled_key and now - self._last_spawn.get(enabled_key[0], 0.0) >= wait:
@@ -808,14 +844,19 @@ class StreamerWorker:
             if proc is not None and not proc.stop_requested:
                 proc.restarts += 1
                 proc.crashed = True
+                exit_code = proc.returncode
+                last_error = proc.last_error
                 await proc.release()
+                if exit_code is None:
+                    exit_code = proc.returncode
+                detail = f"; {last_error}" if last_error else ""
                 log.warning(
-                    "[%s] ffmpeg завершился (код %s), рестартов: %s",
-                    target.name, proc.returncode, proc.restarts,
+                    "[%s] ffmpeg завершился (код %s), рестартов: %s%s",
+                    target.name, exit_code, proc.restarts, detail,
                 )
                 self.notifier.notify(
                     f"down:{target.name}",
-                    f"🔴 Цель <b>{target.name}</b>: процесс упал (код {proc.returncode}). Перезапускаю.",
+                    f"🔴 Цель <b>{target.name}</b>: процесс упал (код {exit_code}). Перезапускаю.",
                 )
             wait = self._backoff.get(target.name, 0.0)
             if now - self._last_spawn.get(target.name, 0.0) >= wait:
@@ -977,6 +1018,7 @@ async def run_worker(cfg: WorkerConfig, host: str | None = None, port: int | Non
     """Точка входа: autostart + watchdog + HTTP API."""
     install_windows_proactor_exception_handler(asyncio.get_running_loop())
     worker = StreamerWorker(cfg)
+    await worker.notifier.probe_admins()
     await worker.autostart()
     server = uvicorn.Server(
         uvicorn.Config(

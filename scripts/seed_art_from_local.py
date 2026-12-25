@@ -3,14 +3,9 @@
 from __future__ import annotations
 
 import os
-import shutil
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-from bot.stations import STATIONS  # noqa: E402
-
-MIN_BYTES = 12_000
 
 
 def main() -> int:
@@ -31,16 +26,11 @@ def main() -> int:
     if not best_path:
         print("Нет файлов-образцов")
         return 1
-    print("Образец:", best_path, best_size, "байт")
-    n = 0
-    for st in STATIONS:
-        dest = os.path.join(art_dir, f"{st.id}.jpg")
-        if os.path.isfile(dest) and os.path.getsize(dest) >= MIN_BYTES:
-            continue
-        shutil.copyfile(best_path, dest)
-        print("[seed]", st.id)
-        n += 1
-    print(f"Обновлено: {n}")
+    print(
+        "Пропуск: нельзя копировать обложку одной станции на другие "
+        f"(лучший файл {best_path}, {best_size} байт). "
+        "Запустите: python scripts/fetch_station_art.py"
+    )
     return 0
 
 

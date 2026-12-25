@@ -5,13 +5,9 @@ VIDEO_MODES = ("black", "image", "none")
 
 
 def needs_audio_transcode(source_url: str) -> bool:
-    """Перекодирование в AAC-LC для RTMP/FLV (Telegram).
-
-    HTTP-радио отдаёт MP3, FLAC или ADTS-AAC — при ``-c:a copy`` в FLV звук в Telegram
-    часто пропадает (MP3 не поддерживается; AAC из ICY нужен remux через encoder).
-    Локальные файлы (не http/https) можно копировать.
-    """
-    return source_url.startswith(("http://", "https://"))
+    """Всегда AAC-LC для RTMP/FLV: Telegram не играет MP3 и часто молчит на copy AAC/ADTS."""
+    del source_url
+    return True
 
 
 def _tee_output_specs(target_urls: list[str]) -> str:
@@ -35,12 +31,12 @@ def build_args(
 ) -> list[str]:
     """Аргументы ffmpeg для одной цели.
 
-    - звук копируется без перекодирования (-c:a copy) — качество не теряется;
-      FLAC-источник автоматически перекодируется в AAC 256k;
+    - звук всегда в AAC-LC 44.1 kHz stereo (Telegram RTMP);
     - `-reconnect*` — автопереподключение к радио-источнику при обрывах;
+    - `-re` только на радио (как в radio.ps1): второй `-re` на картинке даёт паузы и обрывы;
+    - yuv420p tv-range: JPEG full-range (yuvj) Telegram часто показывает без звука;
     - чёрное видео 640x360@10fps libx264 ultrafast — Telegram стабильнее
-      держит соединение, когда в потоке есть видеодорожка (тот же приём,
-      что и в исправленном radio.ps1: https вместо http + видеодорожка).
+      держит соединение, когда в потоке есть видеодорожка.
     """
     if tee_urls:
         if target_url:
@@ -53,16 +49,14 @@ def build_args(
     args = ["-hide_banner", "-loglevel", "warning"]
     if ffmpeg_threads > 0:
         args += ["-threads", str(ffmpeg_threads)]
-    args += ["-re"]
+    args += ["-fflags", "+genpts", "-re"]
     if source_url.startswith(("http://", "https://")):
         args += ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"]
-    # Очередь между -re (радио) и быстрым image2/lavfi — иначе muxer и RTMP глохнут без звука.
     args += ["-thread_queue_size", "1024", "-i", source_url]
 
     if video_mode == "black":
         args += ["-f", "lavfi", "-i", f"color=c=black:s={video_size}:r={video_fps}"]
     elif video_mode == "image" and video_image:
-        # Telegram RTMP ожидает demuxer image2; иначе видео часто чёрное при живом звуке.
         args += [
             "-thread_queue_size",
             "512",
@@ -86,41 +80,44 @@ def build_args(
 
         vfilters: list[str] = []
         if video_mode == "image":
-            # JPEG часто yuvj444p (full). Без vf realtime: он + -re на радио ломают звук в Telegram.
             if video_image_prescaled:
-                vfilters.append("format=yuv420p,setsar=1")
+                # Даже без resize JPEG остаётся yuvj/full-range — Telegram часто молчит.
+                vfilters.append(
+                    "scale=iw:ih:in_range=jpeg:out_range=tv,format=yuv420p,setsar=1"
+                )
             else:
                 w, h = video_size.lower().split("x", 1)
                 vfilters.append(
-                    f"format=yuv420p,"
-                    f"scale={w}:{h}:flags=fast_bilinear:in_range=full:out_range=tv:"
+                    f"scale={w}:{h}:flags=lanczos:in_range=jpeg:out_range=tv:"
                     f"force_original_aspect_ratio=increase,"
                     f"crop={w}:{h},"
+                    f"format=yuv420p,"
                     f"setsar=1"
                 )
         args += [
-            "-map", "1:v",
-            "-map", "0:a",
+            "-map", "1:v:0",
+            "-map", "0:a:0",
+            "-map_metadata", "-1",
             *([] if not vfilters else ["-vf", ",".join(vfilters)]),
             "-c:v", "libx264",
             "-profile:v", "baseline",
             "-preset", "ultrafast",
             "-tune", "stillimage",
             "-pix_fmt", "yuv420p",
-            "-color_range", "2",
+            "-color_range", "tv",
             "-g", str(gop),
             "-keyint_min", str(gop),
             "-sc_threshold", "0",
             "-r", str(fps_n),
+            "-fps_mode", "cfr",
             "-b:v", video_bitrate,
         ]
     else:
-        args += ["-map", "0:a"]
+        args += ["-map", "0:a:0", "-map_metadata", "-1"]
 
     if needs_audio_transcode(source_url):
-        # MP3/FLAC: явный AAC + подравнивание pts — иначе Telegram часто без звука.
         args += [
-            "-af", "aresample=async=1:first_pts=0",
+            "-af", "aresample=async=1:min_hard_comp=0.100000:first_pts=0",
             "-c:a", "aac",
             "-b:a", audio_aac_bitrate,
             "-ac", "2",
@@ -129,10 +126,17 @@ def build_args(
     else:
         args += ["-c:a", "copy"]
 
-    args += ["-flvflags", "no_duration_filesize", "-max_muxing_queue_size", "1024"]
+    args += [
+        "-max_interleave_delta",
+        "0",
+        "-flvflags",
+        "no_duration_filesize",
+        "-max_muxing_queue_size",
+        "1024",
+    ]
 
     if tee_urls:
         args += ["-f", "tee", _tee_output_specs(tee_urls)]
     else:
-        args += ["-f", "flv", target_url]
+        args += ["-rtmp_live", "live", "-f", "flv", target_url]
     return args

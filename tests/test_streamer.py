@@ -24,7 +24,9 @@ def test_build_args_http_aac_transcodes_for_telegram() -> None:
     assert args[args.index("-c:a") + 1] == "aac"
     assert args[-2:] == ["flv", "rtmps://x/y:KEY"]
     # чёрная дорожка + радио
-    assert "1:v" in args and "0:a" in args
+    assert "1:v:0" in args and "0:a:0" in args
+    assert args.count("-re") == 1
+    assert args[args.index("-color_range") + 1] == "tv"
 
 
 def test_build_args_flac_transcodes_to_aac() -> None:
@@ -35,7 +37,7 @@ def test_build_args_flac_transcodes_to_aac() -> None:
 def test_build_args_video_none() -> None:
     args = build_args(source_url="https://x/aac", target_url="rtmp://x", video_mode="none")
     assert "1:v" not in args
-    assert args[args.index("-map") + 1] == "0:a"
+    assert args[args.index("-map") + 1] == "0:a:0"
 
 
 def test_build_args_image_mode(tmp_path) -> None:
@@ -48,22 +50,23 @@ def test_build_args_image_mode(tmp_path) -> None:
         video_image=str(img),
     )
     assert "-loop" in args and "-f" in args and "image2" in args
-    assert "1:v" in args and "0:a" in args
+    assert "1:v:0" in args and "0:a:0" in args
     vf_idx = args.index("-vf")
     vf = args[vf_idx + 1]
     assert "realtime" not in vf
     assert "scale=640:360" in vf
     assert "format=yuv420p" in vf
-    assert args[args.index("-color_range") + 1] == "2"
+    assert args[args.index("-color_range") + 1] == "tv"
     assert args[args.index("-profile:v") + 1] == "baseline"
+    assert args.count("-re") == 1
 
 
 def test_needs_audio_transcode() -> None:
     assert needs_audio_transcode("https://stream.radioparadise.com/flac")
     assert needs_audio_transcode("https://x/aac-320")
     assert needs_audio_transcode("https://x/stream")
-    assert not needs_audio_transcode("/data/music.flac")
-    assert not needs_audio_transcode("file:///tmp/x.mp3")
+    assert needs_audio_transcode("/data/music.flac")
+    assert needs_audio_transcode("file:///tmp/x.mp3")
 
 
 def test_build_args_mp3_transcodes_to_aac() -> None:
@@ -88,7 +91,9 @@ def test_build_args_image_prescaled_skips_scale(tmp_path) -> None:
         video_image_prescaled=True,
     )
     vf = args[args.index("-vf") + 1]
-    assert "scale=" not in vf
+    assert "scale=iw:ih" in vf
+    assert "in_range=jpeg" in vf
+    assert "out_range=tv" in vf
     assert "realtime" not in vf
 
 
@@ -346,12 +351,13 @@ def test_notifier_keeps_strong_task_reference() -> None:
 
         notifier._send = _fake_send  # type: ignore[method-assign]
         notifier.notify("down:tg", "текст")
-        assert len(notifier._tasks) == 1
+        await asyncio.sleep(0)  # даём задаче стартовать/завершиться
+        await asyncio.sleep(0)
+        assert sent == ["текст"]
         # повторный вызов в пределах cooldown игнорируется
         notifier.notify("down:tg", "текст")
-        assert len(notifier._tasks) == 1
-        await asyncio.sleep(0)  # даём задаче завершиться
-        await asyncio.sleep(0)  # и отработать done-callback, убирающему её из набора
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
         assert not notifier._tasks
         assert sent == ["текст"]
 
@@ -388,6 +394,26 @@ def test_status_accepts_control_token_or_bearer(tmp_path, monkeypatch) -> None:
     assert client.get("/status").status_code == 401
     assert client.get("/status", headers={"X-Control-Token": "test-secret"}).status_code == 200
     assert client.get("/status", headers={"Authorization": "Bearer test-secret"}).status_code == 200
+
+
+def test_ffmpeg_process_keeps_returncode_after_release(tmp_path) -> None:
+    import sys
+
+    async def _run() -> None:
+        proc = FFmpegProcess(
+            "tg",
+            [sys.executable, "-c", "raise SystemExit(7)"],
+            str(tmp_path / "tg.log"),
+        )
+        await proc.spawn()
+        assert proc.proc is not None
+        await proc.proc.wait()
+        assert proc.returncode == 7
+        await proc.release()
+        assert proc.returncode == 7
+        assert proc.proc is None
+
+    asyncio.run(_run())
 
 
 def test_spawn_closes_log_handle_on_failure(tmp_path, monkeypatch) -> None:

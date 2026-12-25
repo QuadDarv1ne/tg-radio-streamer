@@ -39,8 +39,8 @@ while ($true) {
         -i $RadioUrl `
         -f lavfi -i "color=c=black:s=640x360:r=10" `
         -map 1:v -map 0:a `
-        -c:v libx264 -preset ultrafast -tune stillimage -pix_fmt yuv420p -b:v 80k `
-        -c:a copy `
+        -c:v libx264 -preset ultrafast -tune stillimage -pix_fmt yuv420p -color_range tv -b:v 80k `
+        -af aresample=async=1:first_pts=0 -c:a aac -b:a 160k -ac 2 -ar 44100 `
         -f flv $RtmpUrl
 
     $ts = Get-Date -Format "yyyy-MM-dd HH:mm:ss"

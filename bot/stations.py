@@ -22,7 +22,7 @@ class Station:
 
 
 # Источники логотипов/обложек (scripts/fetch_station_art.py → data/art/<id>.jpg).
-RP_ART = "https://upload.wikimedia.org/wikipedia/en/8/8e/Radio_Paradise_logo.png"
+RP_ART = "https://radioparadise.com/apple-touch-icon.png"
 
 # Потоки проверены на https где возможно (Windows/ffmpeg чаще стабилен с TLS).
 # Каталог: сверху HQ AAC (Radio Paradise, SomaFM), затем проверенные MP3-станции РФ.
@@ -72,36 +72,36 @@ STATIONS: tuple[Station, ...] = (
         "SomaFM · Groove Salad",
         "чилл / эмбиент",
         "https://ice1.somafm.com/groovesalad-128-mp3",
-        "https://somafm.com/img3/groovesalad-400.jpg",
+        "https://somafm.com/logos/512/groovesalad512.png",
     ),
     Station(
         "soma_indiepop",
         "SomaFM · Indie Pop",
         "инди",
         "https://ice1.somafm.com/indiepop-128-mp3",
-        "https://somafm.com/img3/indiepop-400.jpg",
+        "https://somafm.com/logos/512/indiepop512.png",
     ),
     Station(
         "soma_dronezone",
         "SomaFM · Drone Zone",
         "чилл / эмбиент",
         "https://ice1.somafm.com/dronezone-128-mp3",
-        "https://somafm.com/img3/dronezone-400.jpg",
+        "https://somafm.com/logos/512/dronezone512.png",
     ),
     Station(
         "evropa_plus",
         "Европа Плюс",
         "русская эстрада",
         "https://europaplus.hostingradio.ru:8014/europaplus320.mp3",
-        "https://europaplus.ru/local/templates/europaplus/images/logo.png",
+        "https://europaplus.ru/apple-touch-icon.png",
     ),
     Station(
         "avtoradio",
         "Авторадио",
         "русская эстрада",
-        "https://avtoradio.hostingradio.ru:8000/avtoradio128.mp3",
-        "https://www.avtoradio.ru/favicon.ico",
-        catalog=False,
+        "https://hls-01-gpm.hostingradio.ru/avtoradio495/playlist.m3u8",
+        "https://commons.wikimedia.org/wiki/Special:FilePath/%C2%AB%D0%90%D0%B2%D1%82%D0%BE%D1%80%D0%B0%D0%B4%D0%B8%D0%BE%C2%BB.jpg",
+        native_aac=True,
     ),
     Station(
         "romantika",
@@ -170,9 +170,8 @@ STATIONS: tuple[Station, ...] = (
         "retro_fm",
         "Ретро FM",
         "ретро",
-        "https://retro.hostingradio.ru:8040/retro128.mp3",
-        "https://retrofm.ru/favicon.ico",
-        catalog=False,
+        "https://retro.hostingradio.ru:8014/retro320.mp3",
+        "https://retrofm.ru/apple-touch-icon.png",
     ),
     Station(
         "montecarlo",
@@ -192,9 +191,9 @@ STATIONS: tuple[Station, ...] = (
         "record",
         "Radio Record",
         "танцевальная",
-        "https://radiorecord.hostingradio.ru/rr_320.mp3",
+        "https://radiorecord.hostingradio.ru/rr_main96.aacp",
         "https://www.radiorecord.ru/favicon.ico",
-        catalog=False,
+        native_aac=True,
     ),
     Station(
         "energy",

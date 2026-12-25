@@ -39,9 +39,9 @@ class WorkerConfig:
     audio_aac_bitrate: str = field(default_factory=lambda: os.getenv("AUDIO_AAC_BITRATE", "128k"))
     # Лимит потоков libx264/aac на процесс (0 — авто ffmpeg).
     ffmpeg_threads: int = field(default_factory=lambda: int(os.getenv("FFMPEG_THREADS", "0")))
-    # Один ffmpeg на все включённые цели (tee): ~2× меньше CPU при двух эфирах.
+    # Один ffmpeg на все цели (tee). Для Telegram RTMP стабильнее отдельный процесс на цель.
     ffmpeg_fanout: bool = field(
-        default_factory=lambda: os.getenv("FFMPEG_FANOUT", "1").lower() in ("1", "true", "yes", "on")
+        default_factory=lambda: os.getenv("FFMPEG_FANOUT", "0").lower() in ("1", "true", "yes", "on")
     )
 
     ffmpeg_bin: str = field(default_factory=lambda: os.getenv("FFMPEG_BIN", "ffmpeg"))

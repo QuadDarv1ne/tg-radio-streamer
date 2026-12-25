@@ -35,12 +35,44 @@ class Notifier:
         if not self.enabled:
             return
         now = time.monotonic()
-        if now - self._last_sent.get(key, 0.0) < self.cooldown:
+        last = self._last_sent.get(key)
+        # Нельзя сравнивать с 0.0: на Windows monotonic часто < cooldown первые минуты после загрузки.
+        if last is not None and now - last < self.cooldown:
             return
         self._last_sent[key] = now
         task = asyncio.get_running_loop().create_task(self._send(text))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+
+    async def probe_admins(self) -> None:
+        """Проверить ADMIN_IDS при старте: неверный id иначе всплывает только при первом сбое."""
+        if not self.enabled:
+            return
+        url = f"https://api.telegram.org/bot{self.bot_token}/getChat"
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
+            for chat_id in self.admin_ids:
+                try:
+                    async with session.post(url, json={"chat_id": chat_id}) as resp:
+                        if resp.status == 200:
+                            continue
+                        detail = (await resp.text())[:160]
+                        if resp.status == 400 and "chat not found" in detail.lower():
+                            self._blocked_chats.add(chat_id)
+                            log.warning(
+                                "ADMIN_IDS: chat_id=%s недоступен (chat not found). "
+                                "Укажите свой user id (@userinfobot), напишите боту /start. "
+                                "Дальнейшие уведомления на этот id отключены до перезапуска воркера.",
+                                chat_id,
+                            )
+                        else:
+                            log.warning(
+                                "ADMIN_IDS: chat_id=%s проверка не удалась: HTTP %s %s",
+                                chat_id,
+                                resp.status,
+                                detail,
+                            )
+                except Exception:  # noqa: BLE001
+                    log.exception("ADMIN_IDS: не удалось проверить chat_id=%s", chat_id)
 
     async def _send(self, text: str) -> None:
         url = f"https://api.telegram.org/bot{self.bot_token}/sendMessage"

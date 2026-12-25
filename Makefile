@@ -27,5 +27,4 @@ probe-stations:
 
 art:
 	$(PYTHON) scripts/sync_bundled_art.py
-	$(PYTHON) scripts/fetch_station_art.py --skip-existing
-	$(PYTHON) scripts/seed_art_from_local.py
+	$(PYTHON) scripts/fetch_station_art.py
