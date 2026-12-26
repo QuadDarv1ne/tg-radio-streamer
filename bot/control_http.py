@@ -1,4 +1,5 @@
 """Заголовки HTTP к control API воркера (туннели localtunnel и т.п.)."""
+
 from __future__ import annotations
 
 import secrets

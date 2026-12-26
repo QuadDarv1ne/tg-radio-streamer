@@ -1,4 +1,5 @@
 """Проверка радио-потока перед сменой источника (HTTP(S), доступность, тип audio)."""
+
 from __future__ import annotations
 
 import urllib.error

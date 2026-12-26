@@ -1,4 +1,5 @@
 """Вызовы Telegram Bot API через urllib (Netlify, stdlib)."""
+
 from __future__ import annotations
 
 import json

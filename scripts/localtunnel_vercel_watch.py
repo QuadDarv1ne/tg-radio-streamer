@@ -297,19 +297,33 @@ def run_session(
 
 
 def acquire_watch_lock() -> Path | None:
-    """Не запускать два watcher одновременно — лишние deploy и 502."""
+    """Не запускать два watcher одновременно — лишние deploy и 502.
+
+    O_CREAT|O_EXCL — атомарно, без гонки между двумя одновременными запусками
+    (супервайзер + ручной старт): второй увидит FileExistsError.
+    """
     lock = ROOT / "data" / ".tunnel_watch.lock"
     lock.parent.mkdir(parents=True, exist_ok=True)
-    if lock.exists():
+    for attempt in range(2):
         try:
-            old = int(lock.read_text(encoding="utf-8").strip())
-        except ValueError:
-            old = 0
-        if old and _pid_alive(old):
-            print(f"Уже запущен watcher (PID {old}). Остановите его или удалите {lock}", file=sys.stderr)
+            fd = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            try:
+                old = int(lock.read_text(encoding="utf-8").strip())
+            except (ValueError, OSError):
+                old = 0
+            if old and _pid_alive(old):
+                print(f"Уже запущен watcher (PID {old}). Остановите его или удалите {lock}", file=sys.stderr)
+                return None
+            if attempt == 0:
+                lock.unlink(missing_ok=True)  # мёртвый PID — заменяем
+                continue
             return None
-    lock.write_text(str(os.getpid()), encoding="utf-8")
-    return lock
+        else:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(str(os.getpid()))
+            return lock
+    return None
 
 
 def _pid_alive(pid: int) -> bool:
