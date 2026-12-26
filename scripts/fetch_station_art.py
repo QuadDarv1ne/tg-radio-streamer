@@ -200,12 +200,16 @@ def _download_bytes(url: str) -> bytes:
 
 def normalize(ffmpeg: str, src: str, dest: str, size: str) -> bool:
     w, h = size.split("x", 1)
-    # Логотип ~половины высоты кадра: на Full HD не выглядит мелкой маркой.
-    logo = max(240, int(h) // 2)
-    vf = (
-        f"scale={logo}:{logo}:force_original_aspect_ratio=decrease:flags=lanczos,"
-        f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=0x10141c,"
-        f"setsar=1,format=yuv420p"
+    # Логотип ~половины высоты кадра (широкие — до 1400 по ширине), белый фон.
+    # overlay на color=white вместо pad: pad не учитывает альфу webp/png
+    # (прозрачные пиксели чернеют).
+    logo_h = max(240, int(h) // 2)
+    logo_w = int(w) * 1400 // 1920
+    fc = (
+        f"[0:v]scale={logo_w}:{logo_h}:force_original_aspect_ratio=decrease"
+        f":flags=lanczos[logo];"
+        f"color=c=white:s={w}x{h}[bg];"
+        f"[bg][logo]overlay=(W-w)/2:(H-h)/2,setsar=1,format=yuv420p"
     )
     cmd = [
         ffmpeg,
@@ -215,8 +219,8 @@ def normalize(ffmpeg: str, src: str, dest: str, size: str) -> bool:
         "error",
         "-i",
         src,
-        "-vf",
-        vf,
+        "-filter_complex",
+        fc,
         "-frames:v",
         "1",
         "-q:v",
