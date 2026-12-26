@@ -1,4 +1,5 @@
 """Тесты FFmpeg-воркера: аргументы, маскирование, хранилище целей, watchdog."""
+
 from __future__ import annotations
 
 import asyncio
@@ -107,6 +108,36 @@ def test_build_args_tee_fanout() -> None:
     assert "rtmps://a/x:1" in args[-1] and "rtmps://b/y:2" in args[-1]
 
 
+def test_build_args_encoder_amf_skips_unsupported_profile() -> None:
+    args = build_args(
+        source_url="https://stream.radioparadise.com/aac-320",
+        target_url="rtmps://x/y:KEY",
+        video_encoder="h264_amf",
+    )
+    assert args[args.index("-c:v") + 1] == "h264_amf"
+    assert "profile" not in args  # baseline этой сборкой AMF не поддерживается
+    assert args[args.index("-usage") + 1] == "ultralowlatency"
+    assert args[args.index("-quality") + 1] == "speed"
+    assert args[args.index("-rc") + 1] == "cbr"
+
+
+def test_build_args_encoder_default_libx264_keeps_profile() -> None:
+    args = build_args(
+        source_url="https://stream.radioparadise.com/aac-320",
+        target_url="rtmps://x/y:KEY",
+    )
+    assert args[args.index("-c:v") + 1] == "libx264"
+    assert args[args.index("-profile:v") + 1] == "baseline"
+    assert args[args.index("-preset") + 1] == "ultrafast"
+
+
+def test_worker_config_video_encoder_validation() -> None:
+    cfg = WorkerConfig(video_encoder="h264_amf")
+    cfg.validate()  # не должно падать
+    with pytest.raises(ValueError, match="VIDEO_ENCODER"):
+        WorkerConfig(video_encoder="bad encoder; rm -rf").validate()
+
+
 # ---------- маскирование ключа ----------
 
 
@@ -146,9 +177,7 @@ def test_add_target_backups_existing_targets(tmp_path) -> None:
         cfg.data_dir = str(tmp_path)
         cfg.backup_on_target_change = True
         cfg.backup_keep = 5
-        (tmp_path / "targets.json").write_text(
-            '{"tg": {"url": "rtmps://old", "enabled": true}}', encoding="utf-8"
-        )
+        (tmp_path / "targets.json").write_text('{"tg": {"url": "rtmps://old", "enabled": true}}', encoding="utf-8")
         worker = StreamerWorker(cfg)
         await worker.add_target("tg", "rtmps://new/key")
 
@@ -161,6 +190,35 @@ def test_target_store_corrupt_raises(tmp_path) -> None:
     path.write_text("[1, 2, 3]", encoding="utf-8")
     with pytest.raises(RuntimeError):
         TargetStore(str(path))
+
+
+# ---------- кэш обложки ----------
+
+
+def test_resolved_cover_cache_ttl(tmp_path, monkeypatch) -> None:
+    cfg = WorkerConfig()
+    cfg.data_dir = str(tmp_path)
+    worker = StreamerWorker(cfg)
+    calls = {"n": 0}
+
+    def fake_resolve(*args, **kwargs):
+        calls["n"] += 1
+        return ("black", "", None)
+
+    monkeypatch.setattr(worker_mod, "resolve_video_cover", fake_resolve)
+    first = worker._resolved_cover()
+    second = worker._resolved_cover()
+    assert calls["n"] == 1  # второй вызов из кэша
+    assert first == second == ("black", "", None)
+    # TTL истёк — снова зовём резолвер
+    cached_ts, value = worker._cover_cache or (0.0, None)
+    worker._cover_cache = (cached_ts - 10.0, value)
+    worker._resolved_cover()
+    assert calls["n"] == 2
+    # инвалидация (кэш сброшен) — снова зовём резолвер
+    worker._cover_cache = None
+    worker._resolved_cover()
+    assert calls["n"] == 3
 
 
 # ---------- watchdog и счётчики ----------

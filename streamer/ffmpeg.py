@@ -1,4 +1,5 @@
 """Сборка аргументов командной строки FFmpeg: интернет-радио -> RTMP(S)."""
+
 from __future__ import annotations
 
 VIDEO_MODES = ("black", "image", "none")
@@ -38,6 +39,7 @@ def build_args(
     video_bitrate: str = "80k",
     audio_aac_bitrate: str = "128k",
     ffmpeg_threads: int = 0,
+    video_encoder: str = "libx264",
 ) -> list[str]:
     """Аргументы ffmpeg для одной цели.
 
@@ -45,8 +47,8 @@ def build_args(
     - `-reconnect*` — автопереподключение к радио-источнику при обрывах;
     - `-re` только на радио (как в radio.ps1): второй `-re` на картинке даёт паузы и обрывы;
     - yuv420p tv-range: JPEG full-range (yuvj) Telegram часто показывает без звука;
-    - чёрное видео 640x360@10fps libx264 ultrafast — Telegram стабильнее
-      держит соединение, когда в потоке есть видеодорожка.
+    - видеодорожка 640x360@10fps: libx264 ultrafast (CPU) или h264_amf (GPU, AMD) —
+      Telegram стабильнее держит соединение, когда в потоке есть видеодорожка.
     """
     if tee_urls:
         if target_url:
@@ -102,9 +104,7 @@ def build_args(
         if video_mode == "image":
             if video_image_prescaled:
                 # Даже без resize JPEG остаётся yuvj/full-range — Telegram часто молчит.
-                vfilters.append(
-                    "scale=iw:ih:in_range=jpeg:out_range=tv,format=yuv420p,setsar=1"
-                )
+                vfilters.append("scale=iw:ih:in_range=jpeg:out_range=tv,format=yuv420p,setsar=1")
             else:
                 w, h = video_size.lower().split("x", 1)
                 vfilters.append(
@@ -115,33 +115,84 @@ def build_args(
                     f"setsar=1"
                 )
         args += [
-            "-map", "1:v:0",
-            "-map", "0:a:0",
-            "-map_metadata", "-1",
+            "-map",
+            "1:v:0",
+            "-map",
+            "0:a:0",
+            "-map_metadata",
+            "-1",
             *([] if not vfilters else ["-vf", ",".join(vfilters)]),
-            "-c:v", "libx264",
-            "-profile:v", "baseline",
-            "-preset", "ultrafast",
-            "-tune", "stillimage",
-            "-pix_fmt", "yuv420p",
-            "-color_range", "tv",
-            "-g", str(gop),
-            "-keyint_min", str(gop),
-            "-sc_threshold", "0",
-            "-r", str(fps_n),
-            "-fps_mode", "cfr",
-            "-b:v", video_bitrate,
+            "-c:v",
+            video_encoder,
         ]
+        if video_encoder == "h264_amf":
+            # Аппаратный AMD-энкодер (iGPU/dGPU): разгружает CPU.
+            # profile baseline этой сборкой AMF не поддерживается ("Invalid argument").
+            args += [
+                "-usage",
+                "ultralowlatency",
+                "-quality",
+                "speed",
+                "-rc",
+                "cbr",
+                "-pix_fmt",
+                "yuv420p",
+                "-color_range",
+                "tv",
+                "-g",
+                str(gop),
+                "-keyint_min",
+                str(gop),
+                "-sc_threshold",
+                "0",
+                "-r",
+                str(fps_n),
+                "-fps_mode",
+                "cfr",
+                "-b:v",
+                video_bitrate,
+            ]
+        else:
+            # Программный libx264: ultrafast + baseline — минимальная нагрузка на CPU.
+            args += [
+                "-profile:v",
+                "baseline",
+                "-preset",
+                "ultrafast",
+                "-tune",
+                "stillimage",
+                "-pix_fmt",
+                "yuv420p",
+                "-color_range",
+                "tv",
+                "-g",
+                str(gop),
+                "-keyint_min",
+                str(gop),
+                "-sc_threshold",
+                "0",
+                "-r",
+                str(fps_n),
+                "-fps_mode",
+                "cfr",
+                "-b:v",
+                video_bitrate,
+            ]
     else:
         args += ["-map", "0:a:0", "-map_metadata", "-1"]
 
     if needs_audio_transcode(source_url):
         args += [
-            "-af", "aresample=async=1:min_hard_comp=0.100000:first_pts=0",
-            "-c:a", "aac",
-            "-b:a", audio_aac_bitrate,
-            "-ac", "2",
-            "-ar", "44100",
+            "-af",
+            "aresample=async=1:min_hard_comp=0.100000:first_pts=0",
+            "-c:a",
+            "aac",
+            "-b:a",
+            audio_aac_bitrate,
+            "-ac",
+            "2",
+            "-ar",
+            "44100",
         ]
     else:
         args += ["-c:a", "copy"]

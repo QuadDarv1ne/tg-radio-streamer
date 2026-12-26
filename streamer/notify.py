@@ -4,6 +4,7 @@
 поэтому сообщения о падениях стрима воркер отправляет сам, обычным POST-ом
 на api.telegram.org.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -29,6 +30,18 @@ class Notifier:
         # сильные ссылки на задачи: без них event loop может собрать задачу
         # сборщиком мусора до её выполнения
         self._tasks: set[asyncio.Task[None]] = set()
+        # одна сессия на жизнь воркера: не платить TCP/TLS handshake за каждое уведомление
+        self._session: aiohttp.ClientSession | None = None
+
+    def _get_session(self) -> aiohttp.ClientSession:
+        if self._session is None or self._session.closed:
+            self._session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10))
+        return self._session
+
+    async def aclose(self) -> None:
+        if self._session is not None and not self._session.closed:
+            await self._session.close()
+        self._session = None
 
     def notify(self, key: str, text: str) -> None:
         """Отправить уведомление, но не чаще одного на key за cooldown."""
@@ -49,30 +62,30 @@ class Notifier:
         if not self.enabled:
             return
         url = f"https://api.telegram.org/bot{self.bot_token}/getChat"
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
-            for chat_id in self.admin_ids:
-                try:
-                    async with session.post(url, json={"chat_id": chat_id}) as resp:
-                        if resp.status == 200:
-                            continue
-                        detail = (await resp.text())[:160]
-                        if resp.status == 400 and "chat not found" in detail.lower():
-                            self._blocked_chats.add(chat_id)
-                            log.warning(
-                                "ADMIN_IDS: chat_id=%s недоступен (chat not found). "
-                                "Укажите свой user id (@userinfobot), напишите боту /start. "
-                                "Дальнейшие уведомления на этот id отключены до перезапуска воркера.",
-                                chat_id,
-                            )
-                        else:
-                            log.warning(
-                                "ADMIN_IDS: chat_id=%s проверка не удалась: HTTP %s %s",
-                                chat_id,
-                                resp.status,
-                                detail,
-                            )
-                except Exception:  # noqa: BLE001
-                    log.exception("ADMIN_IDS: не удалось проверить chat_id=%s", chat_id)
+        session = self._get_session()
+        for chat_id in self.admin_ids:
+            try:
+                async with session.post(url, json={"chat_id": chat_id}) as resp:
+                    if resp.status == 200:
+                        continue
+                    detail = (await resp.text())[:160]
+                    if resp.status == 400 and "chat not found" in detail.lower():
+                        self._blocked_chats.add(chat_id)
+                        log.warning(
+                            "ADMIN_IDS: chat_id=%s недоступен (chat not found). "
+                            "Укажите свой user id (@userinfobot), напишите боту /start. "
+                            "Дальнейшие уведомления на этот id отключены до перезапуска воркера.",
+                            chat_id,
+                        )
+                    else:
+                        log.warning(
+                            "ADMIN_IDS: chat_id=%s проверка не удалась: HTTP %s %s",
+                            chat_id,
+                            resp.status,
+                            detail,
+                        )
+            except Exception:  # noqa: BLE001
+                log.exception("ADMIN_IDS: не удалось проверить chat_id=%s", chat_id)
 
     async def _send(self, text: str) -> None:
         url = f"https://api.telegram.org/bot{self.bot_token}/sendMessage"
@@ -82,40 +95,40 @@ class Notifier:
             {"text": text, "parse_mode": "HTML"},
             {"text": plain},
         )
-        # одна сессия на все чаты: админов может быть несколько
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
-            for chat_id in self.admin_ids:
-                if chat_id in self._blocked_chats:
-                    continue
-                try:
-                    delivered = False
-                    for body in payloads:
-                        async with session.post(url, json={"chat_id": chat_id, **body}) as resp:
-                            if resp.status == 200:
-                                delivered = True
-                                break
-                            detail = (await resp.text())[:160]
-                            if resp.status == 400 and "chat not found" in detail.lower():
-                                self._blocked_chats.add(chat_id)
-                                log.warning(
-                                    "ADMIN_IDS: chat_id=%s недоступен (chat not found). "
-                                    "Укажите свой user id (@userinfobot), напишите боту /start. "
-                                    "Дальнейшие уведомления на этот id отключены до перезапуска воркера.",
-                                    chat_id,
-                                )
-                                delivered = True
-                                break
+        # одна сессия на все отправки: админов может быть несколько
+        session = self._get_session()
+        for chat_id in self.admin_ids:
+            if chat_id in self._blocked_chats:
+                continue
+            try:
+                delivered = False
+                for body in payloads:
+                    async with session.post(url, json={"chat_id": chat_id, **body}) as resp:
+                        if resp.status == 200:
+                            delivered = True
+                            break
+                        detail = (await resp.text())[:160]
+                        if resp.status == 400 and "chat not found" in detail.lower():
+                            self._blocked_chats.add(chat_id)
                             log.warning(
-                                "Уведомление в чат %s: HTTP %s %s",
+                                "ADMIN_IDS: chat_id=%s недоступен (chat not found). "
+                                "Укажите свой user id (@userinfobot), напишите боту /start. "
+                                "Дальнейшие уведомления на этот id отключены до перезапуска воркера.",
                                 chat_id,
-                                resp.status,
-                                detail,
                             )
-                    if not delivered:
+                            delivered = True
+                            break
                         log.warning(
-                            "Уведомление в chat_id=%s не доставлено. "
-                            "Проверьте ADMIN_IDS (нужен user id, не id группы) и /start у бота.",
+                            "Уведомление в чат %s: HTTP %s %s",
                             chat_id,
+                            resp.status,
+                            detail,
                         )
-                except Exception:  # noqa: BLE001 — уведомления не должны ронять воркер
-                    log.exception("Ошибка отправки уведомления в чат %s", chat_id)
+                if not delivered:
+                    log.warning(
+                        "Уведомление в chat_id=%s не доставлено. "
+                        "Проверьте ADMIN_IDS (нужен user id, не id группы) и /start у бота.",
+                        chat_id,
+                    )
+            except Exception:  # noqa: BLE001 — уведомления не должны ронять воркер
+                log.exception("Ошибка отправки уведомления в чат %s", chat_id)

@@ -4,6 +4,7 @@
 см. .env.example). Используется воркером (Docker/systemd/Fly.io)
 и локальным режимом run_local.py.
 """
+
 from __future__ import annotations
 
 import os
@@ -34,6 +35,9 @@ class WorkerConfig:
     video_size: str = field(default_factory=lambda: os.getenv("VIDEO_SIZE", "640x360"))
     video_fps: str = field(default_factory=lambda: os.getenv("VIDEO_FPS", "10"))
     video_bitrate: str = field(default_factory=lambda: os.getenv("VIDEO_BITRATE", "80k"))
+    # Кодировщик видеодорожки: libx264 (CPU, по умолчанию) или h264_amf/h264_nvenc/h264_qsv
+    # (аппаратный GPU — существенно меньше нагрузка на CPU, картинка всё равно чёрная).
+    video_encoder: str = field(default_factory=lambda: os.getenv("VIDEO_ENCODER", "libx264"))
 
     # AAC при перекодировании MP3/FLAC: 128k достаточно для Telegram и легче для CPU.
     audio_aac_bitrate: str = field(default_factory=lambda: os.getenv("AUDIO_AAC_BITRATE", "128k"))
@@ -48,9 +52,7 @@ class WorkerConfig:
 
     # Каталог для targets.json: переживает перезапуски, в Docker монтируется volume.
     data_dir: str = field(default_factory=lambda: os.getenv("DATA_DIR", "data"))
-    auto_start: bool = field(
-        default_factory=lambda: os.getenv("AUTO_START", "1").lower() in ("1", "true", "yes", "on")
-    )
+    auto_start: bool = field(default_factory=lambda: os.getenv("AUTO_START", "1").lower() in ("1", "true", "yes", "on"))
 
     # Первичное наполнение целей: "имя1=rtmps://...;имя2=rtmp://..."
     seed_targets: str = field(default_factory=lambda: os.getenv("SEED_TARGETS", ""))
@@ -75,17 +77,13 @@ class WorkerConfig:
     watch_data_files: bool = field(
         default_factory=lambda: os.getenv("WATCH_DATA_FILES", "0").lower() in ("1", "true", "yes", "on")
     )
-    watch_data_interval: float = field(
-        default_factory=lambda: float(os.getenv("WATCH_DATA_INTERVAL", "10"))
-    )
+    watch_data_interval: float = field(default_factory=lambda: float(os.getenv("WATCH_DATA_INTERVAL", "10")))
 
     # Периодический smoke-test каталога станций на воркере (0 — выключено).
     station_probe_interval_hours: float = field(
         default_factory=lambda: float(os.getenv("STATION_PROBE_INTERVAL_HOURS", "24"))
     )
-    station_probe_timeout: float = field(
-        default_factory=lambda: float(os.getenv("STATION_PROBE_TIMEOUT", "12"))
-    )
+    station_probe_timeout: float = field(default_factory=lambda: float(os.getenv("STATION_PROBE_TIMEOUT", "12")))
 
     def validate(self) -> None:
         import logging
@@ -94,6 +92,8 @@ class WorkerConfig:
             raise ValueError("VIDEO_MODE должен быть black, image или none")
         if self.video_mode == "image" and not self.video_image:
             raise ValueError("VIDEO_MODE=image требует задать VIDEO_IMAGE (путь к картинке)")
+        if not self.video_encoder.replace("-", "_").isidentifier():
+            raise ValueError("VIDEO_ENCODER должен быть именем энкодера ffmpeg (например, libx264 или h264_amf)")
         if not self.control_token:
             logging.getLogger("streamer.config").warning(
                 "CONTROL_TOKEN не задан: control API открыт без аутентификации"

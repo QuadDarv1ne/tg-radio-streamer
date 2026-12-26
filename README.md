@@ -98,6 +98,7 @@ powershell -ExecutionPolicy Bypass -File scripts\start_laptop.ps1
 | `RADIO_URL` | воркер | Radio Paradise AAC 320 | любой http(s) аудиопоток |
 | `VIDEO_MODE` | воркер | `black` | `black` / `image` / `none` |
 | `VIDEO_SIZE`, `VIDEO_FPS`, `VIDEO_BITRATE` | воркер | `640x360`, `10`, `80k` | параметры чёрной дорожки |
+| `VIDEO_ENCODER` | воркер | `libx264` | энкодер видео: `libx264` (CPU) или GPU: `h264_amf` (AMD), `h264_nvenc` (NVIDIA), `h264_qsv` (Intel) — меньше нагрузка на CPU |
 | `AUDIO_AAC_BITRATE` | воркер | `128k` | битрейт AAC при перекодировании MP3/FLAC |
 | `FFMPEG_THREADS` | воркер | `0` (авто) | лимит потоков на один процесс ffmpeg |
 | `FFMPEG_FANOUT` | воркер | `0` | `1` — один ffmpeg на все цели (`tee`); для Telegram RTMP стабильнее `0` |

@@ -3,6 +3,7 @@
 Запуск:  python -m streamer.worker
 Используется в Docker, systemd и на Fly.io/Railway.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -226,6 +227,23 @@ class StreamerWorker:
         self._backoff: dict[str, float] = {}
         self._data_mtimes_snapshot = self._current_data_mtimes()
         self._fanout_names: tuple[str, ...] | None = None
+        self._cover_cache: tuple[float, tuple[str, str, str | None]] | None = None
+
+    def _resolved_cover(self, *, ttl: float = 5.0) -> tuple[str, str, str | None]:
+        """resolve_video_cover с TTL-кэшем: /health и /metrics дёргают его часто,
+        а тот сканирует data/art и станции — незачем делать это на каждый запрос."""
+        cached = self._cover_cache
+        now = time.monotonic()
+        if cached is not None and now - cached[0] < ttl:
+            return cached[1]
+        value = resolve_video_cover(
+            self.source,
+            self.cfg.data_dir,
+            cfg_video_mode=self.cfg.video_mode,
+            cfg_video_image=self.cfg.video_image,
+        )
+        self._cover_cache = (now, value)
+        return value
 
     def _enabled_targets(self) -> list[Target]:
         return [t for t in self.store.all() if t.enabled]
@@ -269,6 +287,7 @@ class StreamerWorker:
             "video_bitrate": self.cfg.video_bitrate,
             "audio_aac_bitrate": self.cfg.audio_aac_bitrate,
             "ffmpeg_threads": self.cfg.ffmpeg_threads,
+            "video_encoder": self.cfg.video_encoder,
         }
 
     async def _dissolve_fanout(self) -> None:
@@ -386,11 +405,7 @@ class StreamerWorker:
             try:
                 result = await self.probe_stations_catalog()
                 rows = result.get("stations", [])
-                failed = [
-                    str(row.get("id"))
-                    for row in rows
-                    if not row.get("ok") and not row.get("inconclusive")
-                ]
+                failed = [str(row.get("id")) for row in rows if not row.get("ok") and not row.get("inconclusive")]
                 extra = f"; недоступны: {', '.join(failed)}" if failed else ""
                 log.info(
                     "Автопроверка станций: %s/%s доступны%s",
@@ -620,13 +635,13 @@ class StreamerWorker:
         ok, detail = probe_radio_url(url)
         if not ok:
             raise ValueError(
-                f"Поток недоступен ({detail}). Выберите станцию из каталога 📻 "
-                "(Radio Paradise, SomaFM, Европа Плюс…)."
+                f"Поток недоступен ({detail}). Выберите станцию из каталога 📻 (Radio Paradise, SomaFM, Европа Плюс…)."
             )
         self.source = url
         self._save_source(url)
         picked = station_for_source(url)
         self._save_source_station(picked.id if picked else "")
+        self._cover_cache = None  # новая станция — новая обложка без TTL-задержки
         await self._sync_enabled_streams(force=True)
         self._sync_data_mtimes()
         return self.status()
@@ -713,12 +728,7 @@ class StreamerWorker:
                     "last_error": last_error[-200:],
                 }
             )
-        eff_mode, _, cover_id = resolve_video_cover(
-            self.source,
-            self.cfg.data_dir,
-            cfg_video_mode=self.cfg.video_mode,
-            cfg_video_image=self.cfg.video_image,
-        )
+        eff_mode, _, cover_id = self._resolved_cover()
         return {
             "ok": True,
             "source": self.source,
@@ -742,9 +752,7 @@ class StreamerWorker:
 
     # ---------- watchdog ----------
 
-    async def _watchdog_fanout(
-        self, now: float, enabled: list[Target], enabled_key: tuple[str, ...]
-    ) -> None:
+    async def _watchdog_fanout(self, now: float, enabled: list[Target], enabled_key: tuple[str, ...]) -> None:
         proc = self.processes.get(enabled_key[0]) if enabled_key else None
         if enabled_key != self._fanout_names:
             wait = self._backoff.get(enabled_key[0], 0.0) if enabled_key else 0.0
@@ -852,7 +860,10 @@ class StreamerWorker:
                 detail = f"; {last_error}" if last_error else ""
                 log.warning(
                     "[%s] ffmpeg завершился (код %s), рестартов: %s%s",
-                    target.name, exit_code, proc.restarts, detail,
+                    target.name,
+                    exit_code,
+                    proc.restarts,
+                    detail,
                 )
                 self.notifier.notify(
                     f"down:{target.name}",
@@ -1042,6 +1053,7 @@ async def run_worker(cfg: WorkerConfig, host: str | None = None, port: int | Non
             except asyncio.CancelledError:
                 pass
         await worker.shutdown()
+        await worker.notifier.aclose()
 
 
 def main() -> None:
