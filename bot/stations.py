@@ -204,7 +204,7 @@ STATIONS: tuple[Station, ...] = (
     ),
     Station(
         "energy",
-        "Radio Energy",
+        "Радио ENERGY (NRJ)",
         "танцевальная",
         # Основной поток с сайта energyfm.ru (energy.hostingradio.ru:8040 — TLS-обрыв).
         "https://hls-01-gpm.hostingradio.ru/energyfm495/playlist.m3u8",
