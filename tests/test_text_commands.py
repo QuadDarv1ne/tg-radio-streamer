@@ -86,3 +86,14 @@ def test_callback_start_all_requires_worker() -> None:
         raise AssertionError("expected ControlSyncError")
     except ControlSyncError:
         pass
+
+
+def test_prefixed_unknown_command_is_not_dispatched() -> None:
+    # '/playlist' не должно запускать все цели как /play (точный матч команды)
+    reply = handle_text_command("/playlist", None)
+    assert "Неизвестная команда" in reply.text
+
+
+def test_command_with_bot_username_suffix() -> None:
+    reply = handle_text_command("/start@my_radio_bot", None)
+    assert "Привет" in reply.text

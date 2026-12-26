@@ -54,6 +54,16 @@ def test_run_checks_token_ok(tmp_path, monkeypatch) -> None:
     assert any(r["check"] == "TELEGRAM_BOT_TOKEN" and r["ok"] for r in rows)
 
 
+def test_check_ffmpeg_empty_stdout_is_ok() -> None:
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    mod = _load()
+    with patch("subprocess.run", return_value=SimpleNamespace(returncode=0, stdout="")):
+        ok, detail = mod._check_ffmpeg("ffmpeg")
+    assert ok and detail
+
+
 def test_doctor_main_json(monkeypatch) -> None:
     from unittest.mock import patch
 

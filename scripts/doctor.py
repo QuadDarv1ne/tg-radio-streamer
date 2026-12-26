@@ -80,8 +80,8 @@ def _check_ffmpeg(bin_name: str) -> tuple[bool, str]:
             check=False,
         )
         if out.returncode == 0:
-            line = (out.stdout or "").splitlines()[0]
-            return True, line[:120]
+            lines = (out.stdout or "").splitlines()
+            return True, (lines[0][:120] if lines else "ffmpeg запущен")
         return False, (out.stderr or out.stdout or "ffmpeg не запустился")[:200]
     except (OSError, subprocess.TimeoutExpired) as exc:
         return False, str(exc)

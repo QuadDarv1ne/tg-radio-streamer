@@ -43,11 +43,16 @@ def probe_image_size(ffmpeg_bin: str, path: str) -> tuple[int, int] | None:
         return None
     if out.returncode != 0:
         return None
-    line = (out.stdout or "").strip().splitlines()[0]
-    parts = line.split(",")
+    lines = (out.stdout or "").strip().splitlines()
+    if not lines:
+        return None
+    parts = lines[0].split(",")
     if len(parts) != 2:
         return None
-    return int(parts[0]), int(parts[1])
+    width, height = parts[0].strip(), parts[1].strip()
+    if not (width.isdigit() and height.isdigit()):
+        return None
+    return int(width), int(height)
 
 
 def _preferred_station_id(data_dir: str, source_url: str) -> str:

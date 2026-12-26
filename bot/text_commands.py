@@ -56,86 +56,95 @@ def _offline_status() -> dict:
     }
 
 
+def _command_and_arg(text: str) -> tuple[str, str]:
+    """Разбирает '/play tg-main' → ('/play', 'tg-main'); '/play@bot x' → ('/play', 'x').
+
+    Команда сравнивается целиком (как фильтр Command в aiogram), поэтому
+    '/playlist' или '/statuses' не срабатывают как /play и /status.
+    """
+    head, _, rest = text.partition(" ")
+    command = head.split("@", 1)[0].lower()
+    return command, rest.strip()
+
+
 def handle_text_command(text: str, ctrl: SyncRemoteController | None) -> BotReply:
     """Выполняет команду из текста сообщения."""
     text = (text or "").strip()
     if not text:
         return BotReply(HELP_TEXT, main_keyboard())
+    command, arg = _command_and_arg(text)
 
-    if text.startswith("/start"):
+    if command == "/start":
         return BotReply(
             "Привет! Я радио-стример: гоню интернет-радио в Telegram-эфир, VK и любые "
             "RTMP-цели через FFmpeg 24/7.\n\n"
             + HELP_TEXT,
             main_keyboard(),
         )
-    if text.startswith("/help"):
+    if command == "/help":
         return BotReply(HELP_TEXT, main_keyboard())
 
-    if text.startswith("/status"):
+    if command == "/status":
         st = ctrl.status() if ctrl else _offline_status()
         return BotReply(format_status(st), main_keyboard())
 
-    if text.startswith("/targets"):
+    if command == "/targets":
         st = ctrl.status() if ctrl else _offline_status()
         return BotReply(format_status(st), targets_keyboard(st))
 
-    if text.startswith("/play"):
-        parts = text.split(maxsplit=1)
-        name = parts[1].strip() if len(parts) > 1 else None
+    if command == "/play":
+        name = arg or None
         if name:
             check_name(name)
         c = require_controller(ctrl)
         return BotReply(format_status(c.start(name)), main_keyboard())
 
-    if text.startswith("/stop"):
-        parts = text.split(maxsplit=1)
-        name = parts[1].strip() if len(parts) > 1 else None
+    if command == "/stop":
+        name = arg or None
         if name:
             check_name(name)
         c = require_controller(ctrl)
         return BotReply(format_status(c.stop(name)), main_keyboard())
 
-    if text.startswith("/add"):
-        parts = text.split()
-        if len(parts) != 3:
+    if command == "/add":
+        parts = arg.split()
+        if len(parts) != 2:
             return BotReply(
                 "Формат: <code>/add имя rtmps://…</code>\n"
                 "Пример: <code>/add tg-main rtmps://dc4-1.rtmp.t.me/s/1234567890:KEY</code>\n\n"
                 "Если цель уже стримится — ключ заменят и перезапустят эфир."
             )
-        _, name, url = parts
+        name, url = parts
         check_name(name)
         check_rtmp(url)
         c = require_controller(ctrl)
         st = c.add_target(name, url)
         return BotReply(f"✅ Цель <b>{html.escape(name)}</b> сохранена.\n\n" + format_status(st))
 
-    if text.startswith("/remove"):
-        parts = text.split(maxsplit=1)
-        if len(parts) < 2 or not parts[1].strip():
+    if command == "/remove":
+        if not arg:
             return BotReply("Формат: <code>/remove имя</code>")
-        name = parts[1].strip()
+        name = arg
         check_name(name)
         c = require_controller(ctrl)
         c.remove_target(name)
         return BotReply(f"🗑 Цель <b>{html.escape(name)}</b> удалена.")
 
-    if text.startswith("/summary"):
+    if command == "/summary":
         st = ctrl.status() if ctrl else _offline_status()
         return BotReply(format_metrics_summary(st), main_keyboard())
 
-    if text.startswith("/version"):
+    if command == "/version":
         return BotReply(f"📻 tg-radio-streamer <code>{__version__}</code>", main_keyboard())
 
-    if text.startswith("/reload"):
+    if command == "/reload":
         c = require_controller(ctrl)
         return BotReply(
             "🔄 Конфигурация перечитана с диска.\n\n" + format_status(c.reload_from_disk()),
             main_keyboard(),
         )
 
-    if text.startswith("/probe"):
+    if command == "/probe":
         c = require_controller(ctrl)
         result = c.probe_stations()
         stations = result.get("stations") or []
@@ -147,19 +156,19 @@ def handle_text_command(text: str, ctrl: SyncRemoteController | None) -> BotRepl
                 lines.append(f"• <code>{row.get('id')}</code>: {row.get('detail', '')[:120]}")
         return BotReply("\n".join(lines), main_keyboard())
 
-    if text.startswith("/logs"):
-        parts = text.split()
-        if len(parts) < 2:
+    if command == "/logs":
+        parts = arg.split()
+        if not parts:
             return BotReply("Формат: <code>/logs имя_цели</code> или <code>/logs имя 30</code> (до 50 строк)")
-        name = parts[1]
+        name = parts[0]
         check_name(name)
         lines = 20
-        if len(parts) > 2 and parts[2].isdigit():
-            lines = min(int(parts[2]), 50)
+        if len(parts) > 1 and parts[1].isdigit():
+            lines = min(int(parts[1]), 50)
         c = require_controller(ctrl)
         return BotReply(format_target_log(name, c.target_log(name, lines)))
 
-    if text.startswith("/radio"):
+    if command == "/radio":
         st = ctrl.status() if ctrl else _offline_status()
         health = sync_station_health(ctrl)
         return BotReply(
@@ -167,9 +176,7 @@ def handle_text_command(text: str, ctrl: SyncRemoteController | None) -> BotRepl
             stations_keyboard(page=0, current_source=st.get("source", ""), health=health or None),
         )
 
-    if text.startswith("/source"):
-        parts = text.split(maxsplit=1)
-        arg = parts[1].strip() if len(parts) > 1 else ""
+    if command == "/source":
         if not arg:
             health = sync_station_health(ctrl)
             catalog = (

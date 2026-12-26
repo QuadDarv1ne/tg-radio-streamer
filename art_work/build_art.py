@@ -125,7 +125,8 @@ def scrape_candidates(site: str) -> list[str]:
                 out.append(urllib.parse.urljoin(site, c.group(1).decode("utf-8", "ignore")))
     for m in LINK_RE.finditer(html):
         tag = m.group(0)
-        rel = (REL_RE.search(tag) or [b"", b""])[1].lower() if REL_RE.search(tag) else b""
+        rel_match = REL_RE.search(tag)
+        rel = rel_match.group(1).lower() if rel_match else b""
         if b"icon" in rel or b"logo" in rel:
             h = HREF_RE.search(tag)
             if h:
