@@ -26,7 +26,7 @@ def test_stations_keyboard_pagination() -> None:
     assert "r:p:1" in c0
     kb2 = stations_keyboard(
         page=2,
-        current_source="https://dfm.hostingradio.ru:8000/dfm128.mp3",
+        current_source="https://dfm.hostingradio.ru/dfm128.mp3",
     )
     c2 = [btn["callback_data"] for row in kb2["inline_keyboard"] for btn in row]
     assert "r:s:dfm" in c2

@@ -107,22 +107,27 @@ STATIONS: tuple[Station, ...] = (
         "romantika",
         "Радио Романтика",
         "романтика",
-        "https://radio-holding.ru:9000/romantika128.mp3",
+        # HLS-поток ГПМ Радио (romantika.ru отдаёт 503, старый radio-holding.ru:9000 — 404).
+        "https://hls-01-gpm.hostingradio.ru/romantika495/playlist.m3u8",
         "https://romantika.ru/favicon.ico",
+        native_aac=True,
     ),
     Station(
         "vera",
         "Радио Вера",
         "христианское",
-        "https://radiovera.ru:8000/radiovera_128",
+        # Новый хост ГПМ (radiovera.ru:8000 не отвечает).
+        "https://radiovera.hostingradio.ru:8007/radiovera_128",
         "https://radiovera.ru/favicon.ico",
     ),
     Station(
         "maria",
         "Радио Мария",
         "христианское",
-        "https://radiovera.ru:8000/radio_maria_128",
+        # radiovera.ru:8000 больше не раздаёт Радио Марию (404/таймаут).
+        "http://dreamsiteradiocp4.com:8002/",
         "https://radio-marija.ru/favicon.ico",
+        native_aac=True,
     ),
     Station(
         "dorognoe",
@@ -142,28 +147,30 @@ STATIONS: tuple[Station, ...] = (
         "hit_fm",
         "Хит FM",
         "русская эстрада",
-        "https://hitfm.hostingradio.ru:8030/hitfm128.mp3",
+        # ГПМ перенёс потоки на 443 без порта (старый :8030 — TLS-обрыв).
+        "https://hitfm.hostingradio.ru/hitfm128.mp3",
         "https://www.hitfm.ru/favicon.ico",
     ),
     Station(
         "maximum",
         "Радио MAXIMUM",
         "рок",
-        "https://maximum.hostingradio.ru:8000/maximum128.mp3",
+        "https://maximum.hostingradio.ru/maximum128.mp3",
         "https://maximum.ru/favicon.ico",
     ),
     Station(
         "dfm",
         "DFM",
         "танцевальная",
-        "https://dfm.hostingradio.ru:8000/dfm128.mp3",
+        "https://dfm.hostingradio.ru/dfm128.mp3",
         "https://dfm.ru/favicon.ico",
     ),
     Station(
         "jazz_fm",
         "Радио Jazz",
         "джаз",
-        "https://jazzfm.hostingradio.ru:8000/jazzfm128.mp3",
+        # Радио Jazz вещает с сервера Нашего Радио (jazzfm.hostingradio.ru — TLS-обрыв).
+        "https://nashe1.hostingradio.ru/jazz-256",
         "https://jazzfm.ru/favicon.ico",
     ),
     Station(
@@ -177,7 +184,7 @@ STATIONS: tuple[Station, ...] = (
         "montecarlo",
         "Монте-Карло",
         "джаз",
-        "https://montecarlo.hostingradio.ru:8000/montecarlo128.mp3",
+        "https://montecarlo.hostingradio.ru/montecarlo128.mp3",
         "https://montecarlo.ru/favicon.ico",
     ),
     Station(
@@ -199,21 +206,25 @@ STATIONS: tuple[Station, ...] = (
         "energy",
         "Radio Energy",
         "танцевальная",
-        "https://energy.hostingradio.ru:8040/energy128.mp3",
+        # Основной поток с сайта energyfm.ru (energy.hostingradio.ru:8040 — TLS-обрыв).
+        "https://hls-01-gpm.hostingradio.ru/energyfm495/playlist.m3u8",
         "https://energyfm.ru/favicon.ico",
+        native_aac=True,
     ),
     Station(
         "loveradio",
         "Love Radio",
         "романтика",
-        "https://loveradio.hostingradio.ru:8000/loveradio128.mp3",
+        # Love Radio ушёл на n340.com (loveradio.hostingradio.ru:8000 — TLS-обрыв).
+        "https://stream2.n340.com/12_love_128",
         "https://loveradio.ru/favicon.ico",
     ),
     Station(
         "orfey",
         "Радио «Орфей»",
         "классика",
-        "https://orfey.hostingradio.ru:8000/orfey128.mp3",
+        # Орфей 99.2 FM Москва (orfey.hostingradio.ru:8000 — TLS-обрыв).
+        "https://orfeyfm.hostingradio.ru:8034/orfeyfm128.mp3",
         "https://orfey.ru/favicon.ico",
     ),
 )

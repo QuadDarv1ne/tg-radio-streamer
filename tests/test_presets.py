@@ -19,7 +19,9 @@ def test_every_station_id_is_preset() -> None:
     for st in STATIONS:
         title, url = PRESET_SOURCES[st.id]
         assert st.title in title
-        assert url.startswith("https://")
+        # Единственное исключение: Радио Мария отдаёт поток только по http
+        # (https на dreamsiteradiocp4.com обрывается TLS-рукопожатием).
+        assert url.startswith("https://") or st.id == "maria"
 
 
 def test_display_order_favorites_first() -> None:

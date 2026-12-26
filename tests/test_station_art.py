@@ -10,7 +10,7 @@ def test_resolve_video_cover_uses_art_file(tmp_path: Path) -> None:
     art_dir.mkdir()
     jpg = art_dir / "dfm.jpg"
     jpg.write_bytes(b"\xff\xd8\xff" + b"x" * 100)
-    url = "https://dfm.hostingradio.ru:8000/dfm128.mp3"
+    url = "https://dfm.hostingradio.ru/dfm128.mp3"
     mode, image, sid = resolve_video_cover(
         url,
         str(tmp_path),
