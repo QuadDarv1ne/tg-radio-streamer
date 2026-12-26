@@ -4,8 +4,8 @@ from bot.presets import PRESET_SOURCES
 from bot.stations import STATIONS, catalog_index, display_order
 
 
-def test_catalog_has_32_stations() -> None:
-    assert len(STATIONS) == 32
+def test_catalog_has_38_stations() -> None:
+    assert len(STATIONS) == 38
 
 
 def test_legacy_paradise_aliases() -> None:

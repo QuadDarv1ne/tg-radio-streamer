@@ -152,6 +152,11 @@ STATION_SITES: dict[str, str] = {
     "relaxfm": "https://relax-fm.ru",
     "remixfm": "https://remixfm.ru",
     "radio7": "https://radio7.ru",
+    "marusya": "https://radiopotok.ru/radio/1323",
+    "umor_fm": "https://humorfm.ru",
+    "shanson": "https://chanson.ru",
+    "comedy": "https://comedy-radio.ru",
+    "lofi": "https://lofiradio.ru",
 }
 
 

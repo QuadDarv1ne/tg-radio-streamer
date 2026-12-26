@@ -10,6 +10,16 @@ def needs_audio_transcode(source_url: str) -> bool:
     return True
 
 
+def radiopotok_referer(source_url: str) -> str:
+    """Referer агрегатора для потоков, пускающих только hotlink-трафик.
+
+    restream.one (Легенды FM и др.) отдаёт 403 без `Referer: https://radiopotok.ru/`.
+    """
+    if "restream.one" in source_url:
+        return "https://radiopotok.ru/"
+    return ""
+
+
 def _tee_output_specs(target_urls: list[str]) -> str:
     """Спецификация muxer tee: один encode → несколько RTMP."""
     return "|".join(f"[f=flv:onfail=ignore]{url}" for url in target_urls)
@@ -52,6 +62,16 @@ def build_args(
     args += ["-fflags", "+genpts", "-re"]
     if source_url.startswith(("http://", "https://")):
         args += ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"]
+        # Браузерный UA: некоторые хостинги (restream.one и др.) отдают 403 без него.
+        args += [
+            "-user_agent",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+        ]
+        # restream.one пускает только с hotlink-Referer агрегатора, откуда поток брали.
+        origin = radiopotok_referer(source_url)
+        if origin:
+            args += ["-headers", f"Referer: {origin}\r\n"]
     args += ["-thread_queue_size", "1024", "-i", source_url]
 
     if video_mode == "black":

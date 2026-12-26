@@ -273,6 +273,56 @@ STATIONS: tuple[Station, ...] = (
         "https://radio7.ru/favicon.ico",
         native_aac=True,
     ),
+    Station(
+        "marusya",
+        "Маруся FM",
+        "русская эстрада",
+        "https://radio-holding.ru:9433/marusya_default",
+        "",
+    ),
+    Station(
+        "umor_fm",
+        "Юмор FM",
+        "юмор / эстрада",
+        # HLS ГПМ Радио (humorfm.ru).
+        "https://hls-01-gpm.hostingradio.ru/humorfm495/playlist.m3u8",
+        "https://humorfm.ru/favicon.ico",
+        native_aac=True,
+    ),
+    Station(
+        "shanson",
+        "Радио Шансон",
+        "шансон",
+        # Поток №3 (256 kbps) со страницы radiopotok.ru/radioshanson.
+        "https://chanson.hostingradio.ru:8041/chanson256.mp3",
+        "https://chanson.ru/favicon.ico",
+    ),
+    Station(
+        "comedy",
+        "Comedy Radio",
+        "юмор / эстрада",
+        # HLS ГПМ Радио (comedy-radio.ru).
+        "https://hls-01-gpm.hostingradio.ru/comedyradio495/playlist.m3u8",
+        "https://comedy-radio.ru/favicon.ico",
+        native_aac=True,
+    ),
+    Station(
+        "lofi",
+        "LoFi Радио",
+        "лоу-фай / чилл",
+        # 320 kbps (есть и 128: lofi_mp3_128).
+        "https://live.lofiradio.ru/lofi_mp3_320",
+        "https://lofiradio.ru/favicon.ico",
+    ),
+    Station(
+        "legendy",
+        "Легенды FM",
+        "классический рок",
+        # radiopotok.ru/radio/1756 (restream.one без браузерного UA отдаёт 403 —
+        # ffmpeg ходит с браузерным User-Agent, см. streamer/ffmpeg.py).
+        "https://5.restream.one/1756_1",
+        "",
+    ),
 )
 
 _EXTRA_LEGACY: dict[str, Station] = {
