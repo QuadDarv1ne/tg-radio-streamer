@@ -13,6 +13,7 @@
 
 Остановка: Ctrl+C.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -159,9 +160,7 @@ def sync_dotenv(control_url: str) -> bool:
 def sync_vercel(control_url: str, *, dry_run: bool, deploy: bool) -> None:
     import importlib.util
 
-    spec = importlib.util.spec_from_file_location(
-        "push_vercel_env", ROOT / "scripts" / "push_vercel_env.py"
-    )
+    spec = importlib.util.spec_from_file_location("push_vercel_env", ROOT / "scripts" / "push_vercel_env.py")
     if spec is None or spec.loader is None:
         raise RuntimeError("не удалось загрузить push_vercel_env.py")
     pv = importlib.util.module_from_spec(spec)
@@ -174,6 +173,29 @@ def sync_vercel(control_url: str, *, dry_run: bool, deploy: bool) -> None:
         deploy=deploy,
         push_token=False,
     )
+
+
+def cleanup_old_deploys(*, keep: int | None = None) -> None:
+    """Удалить старые production-деплои после очередного deploy (каждый URL туннеля = деплой)."""
+    try:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "cleanup_vercel_deploys", ROOT / "scripts" / "cleanup_vercel_deploys.py"
+        )
+        if spec is None or spec.loader is None:
+            return
+        cl = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cl)
+        if keep is None:
+            keep = int(os.getenv("VERCEL_KEEP_DEPLOYS", "3"))
+        deployments = cl.list_deployments(str(ROOT))
+        to_delete = cl.plan_cleanup(deployments, keep=keep)
+        if to_delete:
+            removed = cl.remove_deployments([d["id"] for d in to_delete], str(ROOT))
+            print(f"  (очистка Vercel: удалено {removed}/{len(to_delete)} старых деплоев, keep={keep})")
+    except (SystemExit, OSError, RuntimeError, ValueError) as exc:
+        print(f"  (очистка Vercel пропущена: {exc})", file=sys.stderr)
 
 
 def publish_url(
@@ -195,6 +217,7 @@ def publish_url(
         sync_vercel(url, dry_run=dry_run, deploy=need_deploy)
         if url != last_published and deploy and not dry_run:
             print("  (vercel --prod — новый URL туннеля)")
+            cleanup_old_deploys()
         elif url == last_published:
             print("  (URL тот же — redeploy не нужен)")
     return url
@@ -258,8 +281,7 @@ def run_session(
             dry_run=dry_run,
             deploy=deploy,
         )
-        print("\nТуннель активен (health-check каждые "
-              f"{health_interval:.0f} с). Ctrl+C — остановить.\n")
+        print(f"\nТуннель активен (health-check каждые {health_interval:.0f} с). Ctrl+C — остановить.\n")
         reason = watch_tunnel_loop(proc, url, port, health_interval=health_interval)
         print(reason)
         return published, reason
@@ -332,8 +354,7 @@ def main() -> int:
     try:
         if not worker_listening(args.port):
             print(
-                f"Воркер не слушает 127.0.0.1:{args.port}. "
-                "Сначала: python -m streamer.worker",
+                f"Воркер не слушает 127.0.0.1:{args.port}. Сначала: python -m streamer.worker",
                 file=sys.stderr,
             )
             return 1
