@@ -108,6 +108,8 @@ powershell -ExecutionPolicy Bypass -File scripts\start_laptop.ps1
 | `DATA_DIR` | воркер | `data` | каталог для `targets.json` и логов |
 | `FFMPEG_BIN` | воркер | `ffmpeg` | путь к бинарнику |
 | `RESTART_BACKOFF_MAX` | воркер | `60` | потолок паузы между автоперезапусками, сек |
+| `LOG_MAX_MB` | воркер | `5` | ротация логов ffmpeg: обрезать хвост лога цели перед новым запуском, если он вырос больше лимита (МБ); `0` — не обрезать |
+| `WATCHDOG_INTERVAL` | воркер | `5` | период проверок watchdog (жив ли ffmpeg), сек |
 | `BACKUP_ON_TARGET_CHANGE` | воркер | `1` | бэкап `targets.json` в `data/backups/` перед `/add` |
 | `BACKUP_KEEP` | воркер | `20` | сколько последних бэкапов хранить |
 | `WATCH_DATA_FILES` | воркер | `0` | автоматически применять правки `data/*.json` с диска |
@@ -221,7 +223,9 @@ python scripts/set_webhook.py https://<ваш-сайт>.netlify.app
 webhook) или автоматически при `/start` на Netlify.
 
 **Prometheus:** воркер отдаёт `GET /metrics` (без токена, как `/health`) — счётчики
-`tg_radio_running_streams`, `tg_radio_target_*` по каждой цели. Пример scrape:
+`tg_radio_running_streams`, `tg_radio_target_*` по каждой цели, включая
+`tg_radio_target_last_spawn_ago_seconds` (сколько секунд назад воркер пытался запустить
+цель — по нему удобно алертить «цель включена, но в эфире её нет»). Пример scrape:
 [deploy/prometheus/](deploy/prometheus/).
 
 Проверка воркера с мониторинга или вручную:

@@ -53,6 +53,11 @@ class Notifier:
         if last is not None and now - last < self.cooldown:
             return
         self._last_sent[key] = now
+        # защита от лавины задач: если Telegram недоступен и стрим падает циклично,
+        # десятки висящих _send (каждая до 10 с × чаты) копят память
+        if len(self._tasks) >= 20:
+            log.warning("Уведомление «%s» пропущено: %d задач _send ещё выполняется", key, len(self._tasks))
+            return
         task = asyncio.get_running_loop().create_task(self._send(text))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
@@ -108,6 +113,18 @@ class Notifier:
                             delivered = True
                             break
                         detail = (await resp.text())[:160]
+                        if resp.status == 429:
+                            # flood-limit Telegram: один повтор после retry_after,
+                            # чтобы уведомление о падении не потерялось молча
+                            retry_after = self._parse_retry_after(detail)
+                            log.warning(
+                                "Уведомление в чат %s: HTTP 429 (flood limit), повтор через %s с",
+                                chat_id,
+                                retry_after,
+                            )
+                            await asyncio.sleep(retry_after)
+                            delivered = await self._send_plain_retry(chat_id, url, body)
+                            break
                         if resp.status == 400 and "chat not found" in detail.lower():
                             self._blocked_chats.add(chat_id)
                             log.warning(
@@ -132,3 +149,28 @@ class Notifier:
                     )
             except Exception:  # noqa: BLE001 — уведомления не должны ронять воркер
                 log.exception("Ошибка отправки уведомления в чат %s", chat_id)
+
+    @staticmethod
+    def _parse_retry_after(detail: str) -> float:
+        """retry_after из ошибки 429 Telegram: JSON {"parameters":{"retry_after":N}}
+        или текст "Too Many Requests: retry after N"."""
+        m = re.search(r'"retry_after"\s*:\s*(\d+)', detail or "") or re.search(
+            r"retry after\s*(\d+)", detail or "", re.IGNORECASE
+        )
+        if m:
+            return min(60.0, max(1.0, float(m.group(1))))
+        return 3.0
+
+    async def _send_plain_retry(self, chat_id: int, url: str, body: dict) -> bool:
+        """Одна повторная попытка после 429 (обычный текст без parse_mode)."""
+        session = self._get_session()
+        retry_body = {k: v for k, v in body.items() if k != "parse_mode"}
+        try:
+            async with session.post(url, json={"chat_id": chat_id, **retry_body}) as resp:
+                if resp.status == 200:
+                    return True
+                detail = (await resp.text())[:160]
+                log.warning("Повтор уведомления в чат %s: HTTP %s %s", chat_id, resp.status, detail)
+        except Exception:  # noqa: BLE001
+            log.exception("Повтор уведомления в чат %s не удался", chat_id)
+        return False

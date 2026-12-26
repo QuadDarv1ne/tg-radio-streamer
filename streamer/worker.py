@@ -28,10 +28,10 @@ from .config import WorkerConfig
 from .data_backup import backup_data_dir
 from .ffmpeg import build_args
 from .fs_util import file_mtime
-from .log_util import tail_lines
+from .log_util import tail_lines, truncate_log_if_large
 from .metrics import render_prometheus
 from .notify import Notifier
-from .station_art import probe_image_size, resolve_video_cover
+from .station_art import probe_image_size_cached, resolve_video_cover
 from .targets import Target, TargetStore, parse_seed
 from .version import __version__
 
@@ -41,7 +41,7 @@ NAME_RE = re.compile(r"^[a-zA-Z0-9_-]{1,32}$")
 RTMP_RE = re.compile(r"^rtmps?://", re.IGNORECASE)
 RTMP_CHAT_ID_RE = re.compile(r"/s/(\d+):")
 HTTP_RE = re.compile(r"^https?://", re.IGNORECASE)
-WATCHDOG_INTERVAL = 5.0  # сек между проверками процессов
+DEFAULT_WATCHDOG_INTERVAL = 5.0  # сек между проверками процессов (переопределяется WATCHDOG_INTERVAL)
 
 
 def rtmp_publisher_match_key(url: str) -> str:
@@ -93,6 +93,11 @@ def kill_orphan_ffmpeg_publishers(rtmp_url: str) -> int:
     return killed
 
 
+async def kill_orphan_ffmpeg_publishers_async(rtmp_url: str) -> int:
+    """kill_orphan_ffmpeg_publishers запускает PowerShell (0.5-2 с) — только вне event loop."""
+    return await asyncio.to_thread(kill_orphan_ffmpeg_publishers, rtmp_url)
+
+
 def mask_url(url: str) -> str:
     """Прячет секретную часть RTMP-ключа, чтобы её можно было показывать в боте.
 
@@ -124,6 +129,9 @@ class FFmpegProcess:
         self._log_fh = None
         self.spawn_pid: int | None = None
         self._exit_code: int | None = None
+        # mtime-кэш хвоста лога: /status и watchdog читают last_error каждый тик,
+        # а файл ffmpeg дописывает нечасто — незачем читать его чаще, чем он меняется
+        self._last_error_cache: tuple[float, str] | None = None
 
     async def spawn(self) -> None:
         self.stop_requested = False
@@ -147,16 +155,29 @@ class FFmpegProcess:
 
     @property
     def last_error(self) -> str:
-        """Последняя строка лога ffmpeg (для показа в /status)."""
+        """Последняя строка лога ffmpeg (для показа в /status).
+
+        mtime-кэш: повторное чтение только если файл изменился —
+        status()/watchdog дергают это свойство каждые несколько секунд.
+        """
+        try:
+            mtime = os.path.getmtime(self.log_path)
+        except OSError:
+            return ""
+        cached = self._last_error_cache
+        if cached is not None and cached[0] == mtime:
+            return cached[1]
         try:
             with open(self.log_path, "rb") as fh:
                 fh.seek(0, os.SEEK_END)
                 size = fh.tell()
                 fh.seek(max(0, size - 4000))
                 lines = fh.read().decode("utf-8", errors="replace").strip().splitlines()
-                return lines[-1][-300:] if lines else ""
+                value = lines[-1][-300:] if lines else ""
         except OSError:
             return ""
+        self._last_error_cache = (mtime, value)
+        return value
 
     def is_running(self) -> bool:
         return self.proc is not None and self.proc.returncode is None
@@ -228,6 +249,7 @@ class StreamerWorker:
         self._data_mtimes_snapshot = self._current_data_mtimes()
         self._fanout_names: tuple[str, ...] | None = None
         self._cover_cache: tuple[float, tuple[str, str, str | None]] | None = None
+        self._image_size_cache: dict[str, tuple[float, float, tuple[int, int] | None]] = {}
 
     def _resolved_cover(self, *, ttl: float = 5.0) -> tuple[str, str, str | None]:
         """resolve_video_cover с TTL-кэшем: /health и /metrics дёргают его часто,
@@ -264,16 +286,32 @@ class StreamerWorker:
         st = station_for_source(fallback) or default_station()
         self._save_source_station(st.id)
 
-    def _ffmpeg_encode_kwargs(self) -> dict[str, Any]:
-        video_mode, video_image, _cover_id = resolve_video_cover(
+    async def _ensure_source_available_async(self) -> None:
+        """probe_radio_url блокирует до 36 с (3 попытки × timeout) — не в event loop."""
+        ok, detail = await asyncio.to_thread(probe_radio_url, self.source)
+        if ok:
+            return
+        fallback = (self.cfg.radio_url or "").strip() or default_station().url
+        log.warning(
+            "Источник %s недоступен (%s) — переключаюсь на %s",
             self.source,
-            self.cfg.data_dir,
-            cfg_video_mode=self.cfg.video_mode,
-            cfg_video_image=self.cfg.video_image,
+            detail,
+            fallback,
         )
+        self.source = fallback
+        self._save_source(fallback)
+        st = station_for_source(fallback) or default_station()
+        self._save_source_station(st.id)
+
+    def _ffmpeg_encode_kwargs(self) -> dict[str, Any]:
+        video_mode, video_image, _cover_id = self._resolved_cover()
         prescaled = False
         if video_mode == "image" and video_image:
-            wh = probe_image_size(self.cfg.ffmpeg_bin, video_image)
+            wh = probe_image_size_cached(
+                self.cfg.ffmpeg_bin,
+                video_image,
+                self._image_size_cache,
+            )
             if wh:
                 vw, vh = (int(x) for x in self.cfg.video_size.lower().split("x", 1))
                 prescaled = wh == (vw, vh)
@@ -343,7 +381,7 @@ class StreamerWorker:
                     return
             await self._stop_all_stream_procs()
             for t in enabled:
-                kill_orphan_ffmpeg_publishers(t.url)
+                await kill_orphan_ffmpeg_publishers_async(t.url)
             await self._spawn_fanout(enabled)
             return
 
@@ -357,17 +395,18 @@ class StreamerWorker:
             raise ValueError("fanout: нужно минимум 2 цели")
         killed = 0
         for t in targets:
-            killed += kill_orphan_ffmpeg_publishers(t.url)
+            killed += await kill_orphan_ffmpeg_publishers_async(t.url)
         if killed:
             log.info("fanout: снял лишние ffmpeg (%s), жду освобождения RTMP", killed)
             await asyncio.sleep(1.0)
         names = tuple(sorted(t.name for t in targets))
         urls = [t.url for t in targets]
+        log_path = os.path.join(self.cfg.data_dir, "logs", "_fanout.log")
+        truncate_log_if_large(log_path, self.cfg.log_max_mb * 1024 * 1024)
         args = [
             self.cfg.ffmpeg_bin,
             *build_args(**self._ffmpeg_encode_kwargs(), tee_urls=urls),
         ]
-        log_path = os.path.join(self.cfg.data_dir, "logs", "_fanout.log")
         proc = FFmpegProcess("fanout", args, log_path)
         try:
             await proc.spawn()
@@ -503,10 +542,15 @@ class StreamerWorker:
             elif getattr(old, "spawn_pid", None):
                 kill_process_tree(old.spawn_pid)
             await old.release()
+        # ротация: разросшийся лог прошлой сессии обрезаем до хвоста (LOG_MAX_MB)
+        truncate_log_if_large(
+            os.path.join(self.cfg.data_dir, "logs", f"{target.name}.log"),
+            self.cfg.log_max_mb * 1024 * 1024,
+        )
         # scoop-shim на Windows: «мёртвый» asyncio-процесс, живой ffmpeg — дубли ломают картинку в Telegram
         killed = 0
         if not (old and old.is_running()):
-            killed = kill_orphan_ffmpeg_publishers(target.url)
+            killed = await kill_orphan_ffmpeg_publishers_async(target.url)
         # Telegram держит ingest ещё секунду после обрыва/-10053 или снятия зомби-ffmpeg.
         if killed or (old is not None and not old.is_running()):
             if killed:
@@ -629,10 +673,12 @@ class StreamerWorker:
         if not HTTP_RE.match(url):
             raise ValueError("Источник должен быть http(s):// ссылкой")
         if is_retunefm_station_page(url):
-            stream, name = resolve_retunefm_page(url)
+            # сеть вне event loop: 15-секундный urllib иначе замораживает
+            # watchdog и control API на всё время проверки
+            stream, name = await asyncio.to_thread(resolve_retunefm_page, url)
             log.info("Retune FM → %s (%s)", name or "?", stream)
             url = stream
-        ok, detail = probe_radio_url(url)
+        ok, detail = await asyncio.to_thread(probe_radio_url, url)
         if not ok:
             raise ValueError(
                 f"Поток недоступен ({detail}). Выберите станцию из каталога 📻 (Radio Paradise, SomaFM, Европа Плюс…)."
@@ -714,9 +760,17 @@ class StreamerWorker:
 
     def status(self) -> dict[str, Any]:
         targets: list[dict[str, Any]] = []
+        now = time.monotonic()
         for t in self.store.all():
             proc = self.processes.get(t.name)
             last_error = proc.last_error if proc else ""
+            # сколько секунд назад включённую цель пытались запустить (для алертов
+            # «цель включена, но в эфире её нет»); -1 — запусков ещё не было
+            last_spawn_ago = -1
+            if t.enabled:
+                last = self._last_spawn.get(t.name)
+                if last is not None:
+                    last_spawn_ago = max(0, int(now - last))
             targets.append(
                 {
                     "name": t.name,
@@ -726,6 +780,7 @@ class StreamerWorker:
                     "uptime": proc.uptime() if proc else 0,
                     "restarts": proc.restarts if proc else 0,
                     "last_error": last_error[-200:],
+                    "last_spawn_ago": last_spawn_ago,
                 }
             )
         eff_mode, _, cover_id = self._resolved_cover()
@@ -734,6 +789,7 @@ class StreamerWorker:
             "source": self.source,
             "video_mode": eff_mode,
             "cover_station": cover_id,
+            "video_encoder": self.cfg.video_encoder,
             "worker_uptime": int(time.monotonic() - self._started_at),
             "targets": targets,
         }
@@ -817,8 +873,9 @@ class StreamerWorker:
 
     async def watchdog(self) -> None:
         """Следит, чтобы включённые цели стримились 24/7, и перезапускает упавшие."""
+        interval = max(1.0, float(self.cfg.watchdog_interval))
         while True:
-            await asyncio.sleep(WATCHDOG_INTERVAL)
+            await asyncio.sleep(interval)
             try:
                 await self._watchdog_tick()
             except Exception:  # noqa: BLE001
@@ -912,15 +969,18 @@ class StreamerWorker:
 
         @app.get("/health")
         async def health() -> dict:
-            st = self.status()
-            targets = st.get("targets", [])
-            running = sum(1 for t in targets if t.get("running"))
+            # лёгкий путь: watcher дергает /health каждые 45 с, полный status()
+            # (кэш обложки + last_error по каждой цели) для него избыточен
+            running = sum(1 for p in self.processes.values() if p.is_running() and not p.stop_requested)
+            if self._fanout_names:
+                # fanout-процесс один на несколько целей: каждая цель «идёт», пока жив процесс
+                running = sum(1 for t in self._enabled_targets() if t.name in self._fanout_names)
             return {
                 "ok": True,
                 "version": __version__,
                 "running_streams": running,
-                "targets_total": len(targets),
-                "worker_uptime": st.get("worker_uptime", 0),
+                "targets_total": len(self.store.all()),
+                "worker_uptime": int(time.monotonic() - self._started_at),
             }
 
         @app.get("/status")

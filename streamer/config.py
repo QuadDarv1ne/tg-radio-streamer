@@ -69,6 +69,13 @@ class WorkerConfig:
     # Потолок паузы между автоперезапусками упавшего стрима, секунды.
     restart_backoff_max: int = field(default_factory=lambda: int(os.getenv("RESTART_BACKOFF_MAX", "60")))
 
+    # Ротация логов ffmpeg (data/logs/*.log): при превышении лимита хвост обрезается
+    # перед новым спавном. 0 — не обрезать вовсе.
+    log_max_mb: int = field(default_factory=lambda: int(os.getenv("LOG_MAX_MB", "5")))
+
+    # Период проверок watchdog (жив ли ffmpeg), секунды.
+    watchdog_interval: float = field(default_factory=lambda: float(os.getenv("WATCHDOG_INTERVAL", "5")))
+
     backup_on_target_change: bool = field(
         default_factory=lambda: os.getenv("BACKUP_ON_TARGET_CHANGE", "1").lower() in ("1", "true", "yes", "on")
     )
@@ -100,3 +107,7 @@ class WorkerConfig:
             )
         if self.watch_data_interval < 2.0:
             raise ValueError("WATCH_DATA_INTERVAL должен быть не меньше 2 секунд")
+        if self.log_max_mb < 0:
+            raise ValueError("LOG_MAX_MB должен быть 0 (без ротации) или положительным числом мегабайт")
+        if self.watchdog_interval < 1.0:
+            raise ValueError("WATCHDOG_INTERVAL должен быть не меньше 1 секунды")

@@ -221,6 +221,58 @@ def test_resolved_cover_cache_ttl(tmp_path, monkeypatch) -> None:
     assert calls["n"] == 3
 
 
+def test_encode_kwargs_use_cover_cache(tmp_path, monkeypatch) -> None:
+    """Спавн цели не должен пересканировать art/ и станции: resolve берётся из TTL-кэша."""
+    cfg = WorkerConfig()
+    cfg.data_dir = str(tmp_path)
+    worker = StreamerWorker(cfg)
+    calls = {"n": 0}
+
+    def fake_resolve(*args, **kwargs):
+        calls["n"] += 1
+        return ("black", "", None)
+
+    monkeypatch.setattr(worker_mod, "resolve_video_cover", fake_resolve)
+    kwargs1 = worker._ffmpeg_encode_kwargs()
+    kwargs2 = worker._ffmpeg_encode_kwargs()
+    assert calls["n"] == 1  # второй спавн берёт обложку из кэша
+    assert kwargs1["video_mode"] == kwargs2["video_mode"] == "black"
+    assert kwargs1["video_encoder"] == cfg.video_encoder
+
+
+def test_last_error_mtime_cache(tmp_path) -> None:
+    """Повторное чтение last_error не переоткрывает файл, пока он не изменился."""
+    log_path = tmp_path / "tg.log"
+    proc = FFmpegProcess("tg", ["ffmpeg"], str(log_path))
+    log_path.write_text("line1\nError: boom\n", encoding="utf-8")
+    first = proc.last_error
+    assert first == "Error: boom"
+    # файл не менялся — значение из кэша (mtime совпадает)
+    assert proc.last_error == "Error: boom"
+    # дописали в лог — кэш должен обновиться
+    import os as os_mod
+    import time as time_mod
+
+    stat1 = log_path.stat().st_mtime_ns
+    time_mod.sleep(0.02)
+    with open(log_path, "a", encoding="utf-8") as fh:
+        fh.write("Error: second\n")
+    os_mod.utime(log_path, ns=(stat1 + 1_000_000, stat1 + 1_000_000))
+    assert proc.last_error == "Error: second"
+
+
+def test_watchdog_interval_from_config(tmp_path, monkeypatch) -> None:
+    """watchdog использует cfg.watchdog_interval (env WATCHDOG_INTERVAL)."""
+    from streamer.asyncio_util import install_windows_proactor_exception_handler  # noqa: F401
+
+    assert worker_mod.DEFAULT_WATCHDOG_INTERVAL == 5.0
+    cfg = WorkerConfig(watchdog_interval=2.5)
+    cfg.validate()  # не должно падать
+    assert cfg.watchdog_interval == 2.5
+    with pytest.raises(ValueError, match="WATCHDOG_INTERVAL"):
+        WorkerConfig(watchdog_interval=0.5).validate()
+
+
 # ---------- watchdog и счётчики ----------
 
 
@@ -440,6 +492,36 @@ def test_health_reports_running_counts(tmp_path, monkeypatch) -> None:
     assert data["targets_total"] == 0
 
 
+def test_health_light_path_counts_running(tmp_path, monkeypatch) -> None:
+    """/health считается напрямую: FakeProc стримит — health видит running без status()."""
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr(worker_mod, "FFmpegProcess", FakeProc)
+    worker = _make_worker(tmp_path, seed_targets="tg=rtmps://x/y:KEY", auto_start=False)
+    asyncio.run(worker.autostart())
+    asyncio.run(worker.start("tg"))
+    client = TestClient(worker.build_api())
+    data = client.get("/health").json()
+    assert data["running_streams"] == 1
+    assert data["targets_total"] == 1
+    # выключили цель — running 0
+    asyncio.run(worker.stop("tg"))
+    data = client.get("/health").json()
+    assert data["running_streams"] == 0
+
+
+def test_status_includes_video_encoder(tmp_path) -> None:
+    from fastapi.testclient import TestClient
+
+    cfg = WorkerConfig(video_encoder="h264_amf")
+    cfg.data_dir = str(tmp_path)
+    cfg.control_token = ""
+    worker = StreamerWorker(cfg)
+    client = TestClient(worker.build_api())
+    data = client.get("/status").json()
+    assert data["video_encoder"] == "h264_amf"
+
+
 def test_status_accepts_control_token_or_bearer(tmp_path, monkeypatch) -> None:
     from fastapi.testclient import TestClient
 
@@ -487,3 +569,72 @@ def test_spawn_closes_log_handle_on_failure(tmp_path, monkeypatch) -> None:
 
     asyncio.run(_run())
     assert proc._log_fh is None
+
+
+# ---------- мои: last_spawn_ago в /status ----------
+
+
+def test_status_includes_last_spawn_ago(tmp_path, monkeypatch) -> None:
+    """Для включённой цели после попытки запуска last_spawn_ago >= 0;
+    выключенная цель и цель без попыток запуска получают -1."""
+    monkeypatch.setattr(worker_mod, "FFmpegProcess", FakeProc)
+    worker = _make_worker(tmp_path, seed_targets="tg=rtmps://x/y:KEY", auto_start=False)
+    asyncio.run(worker.autostart())
+    status = worker.status()
+    rows = {t["name"]: t for t in status["targets"]}
+    # цель создана выключенной (AUTO_START=0), запусков не было
+    assert rows["tg"]["last_spawn_ago"] == -1
+    asyncio.run(worker.start("tg"))
+    rows = {t["name"]: t for t in worker.status()["targets"]}
+    assert rows["tg"]["last_spawn_ago"] >= 0
+    asyncio.run(worker.stop("tg"))
+    rows = {t["name"]: t for t in worker.status()["targets"]}
+    assert rows["tg"]["last_spawn_ago"] == -1
+
+
+# ---------- мои: ротация логов ----------
+
+
+def test_truncate_log_if_large(tmp_path) -> None:
+    from streamer.log_util import truncate_log_if_large
+
+    log = tmp_path / "tg.log"
+    log.write_bytes(b"x" * 3000 + b"\nlast line\n")
+    assert truncate_log_if_large(str(log), 1000) is True
+    data = log.read_bytes()
+    assert len(data) < 1500
+    assert data.startswith(b"[log truncated")
+    assert data.endswith(b"last line\n")
+    # маленький файл не трогаем; .trunc-мусора нет
+    small = tmp_path / "ok.log"
+    small.write_text("tiny", encoding="utf-8")
+    assert truncate_log_if_large(str(small), 1000) is False
+    assert list(tmp_path.glob("*.trunc")) == []
+
+
+def test_truncate_log_disabled_when_zero(tmp_path) -> None:
+    from streamer.log_util import truncate_log_if_large
+
+    log = tmp_path / "tg.log"
+    log.write_bytes(b"x" * 5000)
+    assert truncate_log_if_large(str(log), 0) is False
+    assert log.stat().st_size == 5000
+
+
+def test_spawn_truncates_grown_log(tmp_path, monkeypatch) -> None:
+    """Перед новым спавном разросшийся лог прошлой сессии обрезается (LOG_MAX_MB)."""
+    monkeypatch.setattr(worker_mod, "FFmpegProcess", FakeProc)
+    cfg = WorkerConfig(data_dir=str(tmp_path), video_mode="black", log_max_mb=1)
+    worker = StreamerWorker(cfg)
+    worker.store.upsert("tg", "rtmps://x/y:KEY", enabled=True)
+    log_file = tmp_path / "logs" / "tg.log"
+    log_file.parent.mkdir(exist_ok=True)
+    log_file.write_bytes(b"y" * (2 * 1024 * 1024))
+    asyncio.run(worker._spawn(worker.store.get("tg")))
+    assert log_file.stat().st_size < 1024 * 1024
+
+
+def test_config_log_max_mb_validation() -> None:
+    with pytest.raises(ValueError, match="LOG_MAX_MB"):
+        WorkerConfig(log_max_mb=-1).validate()
+    WorkerConfig(log_max_mb=0).validate()  # 0 = без ротации, валидно

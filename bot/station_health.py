@@ -1,6 +1,8 @@
 """Состояние проверки потоков (smoke-test) для каталога станций в боте."""
+
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 from datetime import UTC, datetime
@@ -8,6 +10,10 @@ from typing import Any
 
 from .stations import STATION_BY_ID, STATIONS, Station
 from .stations import catalog_stations as _base_catalog
+
+# Сколько станций проверять одновременно (вся пачка при 12 с таймауте
+# заняла бы 30 × 36 с в очереди — параллельно укладывается в ~1 минуту).
+PROBE_CONCURRENCY = 8
 
 
 def health_path(data_dir: str = "data") -> str:
@@ -42,10 +48,7 @@ def save_health(data: dict[str, dict[str, Any]], data_dir: str = "data") -> str:
 def _probe_inconclusive(detail: str) -> bool:
     """urllib часто падает на hostingradio по TLS, тогда как ffmpeg стримит нормально."""
     low = (detail or "").lower()
-    return any(
-        x in low
-        for x in ("ssl", "wrong_version", "timed out", "handshake", "certificate", "eof occurred")
-    )
+    return any(x in low for x in ("ssl", "wrong_version", "timed out", "handshake", "certificate", "eof occurred"))
 
 
 def station_visible_in_catalog(station_id: str, health: dict[str, dict[str, Any]]) -> bool:
@@ -74,34 +77,56 @@ def ids_to_probe(*, data_dir: str = "data") -> tuple[str, ...]:
 
 
 def run_station_probe(*, data_dir: str = "data", timeout: float = 12.0) -> tuple[list[dict], int]:
-    """Smoke-test потоков каталога; пишет station_health.json. Возвращает (строки, число fail)."""
+    """Smoke-test потоков каталога; пишет station_health.json. Возвращает (строки, число fail).
+
+    Станции проверяются параллельно (PROBE_CONCURRENCY) — sequential-обход
+    каталога из ~30 станций с таймаутом 12 с растягивался на минуты.
+    """
     from .source_verify import probe_radio_url
 
-    health = load_health(data_dir)
-    rows: list[dict] = []
-    failures = 0
-    for sid in ids_to_probe(data_dir=data_dir):
-        st = STATION_BY_ID.get(sid)
-        if not st:
-            continue
-        ok, detail = probe_radio_url(st.url, timeout=timeout)
-        inconclusive = not ok and _probe_inconclusive(detail)
-        health[sid] = {
-            "ok": ok or inconclusive,
-            "detail": detail if not inconclusive else f"inconclusive: {detail}",
-            "checked_at": _now_iso(),
-            "url": st.url,
-        }
-        rows.append(
-            {
+    async def _collect() -> tuple[list[dict], int]:
+        health = load_health(data_dir)
+        sids = ids_to_probe(data_dir=data_dir)
+        sem = asyncio.Semaphore(PROBE_CONCURRENCY)
+        rows: list[dict] = []
+        failures = 0
+
+        async def _probe_one(sid: str) -> dict:
+            st = STATION_BY_ID.get(sid)
+            if st is None:
+                return {"id": sid, "title": "", "ok": True, "inconclusive": False, "detail": "нет в каталоге"}
+            async with sem:
+                ok, detail = await asyncio.to_thread(probe_radio_url, st.url, timeout=timeout)
+            inconclusive = not ok and _probe_inconclusive(detail)
+            health[sid] = {
+                "ok": ok or inconclusive,
+                "detail": detail if not inconclusive else f"inconclusive: {detail}",
+                "checked_at": _now_iso(),
+                "url": st.url,
+            }
+            if not ok and not inconclusive:
+                nonlocal failures
+                failures += 1
+            return {
                 "id": sid,
                 "title": st.title,
                 "ok": ok,
                 "inconclusive": inconclusive,
                 "detail": detail,
             }
-        )
-        if not ok and not inconclusive:
-            failures += 1
-    save_health(health, data_dir)
-    return rows, failures
+
+        rows = list(await asyncio.gather(*(_probe_one(sid) for sid in sids)))
+        save_health(health, data_dir)
+        return rows, failures
+
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
+    if loop is not None and loop.is_running():
+        # вызов из async-контекста (например, тестов) — отдельный поток с собственным loop
+        import concurrent.futures
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            return pool.submit(lambda: asyncio.run(_collect())).result()
+    return asyncio.run(_collect())
