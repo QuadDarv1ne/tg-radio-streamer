@@ -96,7 +96,8 @@ Write-Host @"
 === Туннель ($tunnelLabel) + Vercel (держите ЭТО окно открытым) ===
 Проверка: https://tg-radio-streamer.vercel.app/health  -> worker.ok: true
 Telegram: /status
-Автозапуск при входе: deploy\windows\install_autostart.ps1 -Tunnel $Tunnel
+Автозапуск при входе (без админа): deploy\windows\install_local_supervisor.ps1
+Автозапуск (админ, задачи планировщика): deploy\windows\install_autostart.ps1 -Tunnel $Tunnel
 
 "@ -ForegroundColor Cyan
 

@@ -1,4 +1,5 @@
 """Проверки localtunnel watcher (без реального туннеля)."""
+
 from __future__ import annotations
 
 import json

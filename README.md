@@ -76,8 +76,12 @@ Windows — то же самое: `py -3 -m venv .venv`, `.venv\Scripts\activate
 powershell -ExecutionPolicy Bypass -File scripts\start_laptop.ps1
 # Стабильнее localtunnel: -Tunnel cloudflared (нужен cloudflared в PATH)
 
-# Автозапуск при входе в Windows:
-# powershell -ExecutionPolicy Bypass -File deploy\windows\install_autostart.ps1 -Tunnel cloudflared
+# Надзор за обоими процессами (backoff-рестарты + алерты в Telegram):
+# .venv\Scripts\python.exe scripts\local_supervisor.py
+
+# Автозапуск при входе в Windows (ярлык Startup + задачи планировщика):
+# powershell -ExecutionPolicy Bypass -File deploy\windows\install_local_supervisor.ps1
+# удалить автозапуск: тот же скрипт с -Remove
 
 # Вручную: терминал 1 — python -m streamer.worker
 # терминал 2 — python scripts/localtunnel_vercel_watch.py (vercel login, см. DEPLOY.md §10.1)

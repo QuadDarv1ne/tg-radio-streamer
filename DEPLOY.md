@@ -288,6 +288,14 @@ powershell -ExecutionPolicy Bypass -File scripts\start_laptop.ps1
 Окно с `localtunnel_vercel_watch.py` **не закрывайте** — иначе через несколько минут Vercel снова увидит 502.
 Остановка: `Ctrl+C` в обоих, сначала туннель, потом воркер.
 
+**Ленивый вариант — супервайзер** (`scripts/local_supervisor.py`): сам поднимает воркер и
+туннель-вотчер, перезапускает упавших с экспоненциальным backoff, шлёт алерты в Telegram
+(cooldown 15 мин). Запуск: `.venv\Scripts\python.exe scripts\local_supervisor.py`.
+Автозапуск при входе в Windows без прав админа:
+`powershell -ExecutionPolicy Bypass -File deploy\windows\install_local_supervisor.ps1`
+(ярлык в Startup + задача Kick каждые 5 мин + ежедневный бэкап `data/` в 09:00;
+удаление — тот же скрипт с `-Remove`).
+
 После старта проверьте в Telegram: `/status` (▶️ цели) и при необходимости `/play`.
 Проверка с ПК: `https://tg-radio-streamer.vercel.app/health` → `worker.ok: true`.
 

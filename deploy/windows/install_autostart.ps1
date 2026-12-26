@@ -1,9 +1,22 @@
-﻿# Регистрация автозапуска воркера и tunnel-watcher при входе в Windows.
-# Запуск от имени пользователя (не обязательно администратор):
-#   powershell -ExecutionPolicy Bypass -File deploy\windows\install_autostart.ps1
-#   powershell -ExecutionPolicy Bypass -File deploy\windows\install_autostart.ps1 -Tunnel cloudflared
-# Удаление:
-#   powershell -ExecutionPolicy Bypass -File deploy\windows\install_autostart.ps1 -Remove
+﻿<#
+  Регистрация автозапуска воркера и tunnel-watcher при входе в Windows.
+
+  ВНИМАНИЕ: Register-ScheduledTask с триггером AtLogOn требует прав администратора.
+  Без админа используйте install_local_supervisor.ps1 — он ставит ярлык в папку
+  Startup (работает без админа) и задачи планировщика через schtasks /SC MINUTE.
+
+  Запуск от имени администратора:
+    powershell -ExecutionPolicy Bypass -File deploy\windows\install_autostart.ps1
+    powershell -ExecutionPolicy Bypass -File deploy\windows\install_autostart.ps1 -Tunnel cloudflared
+  Удаление:
+    powershell -ExecutionPolicy Bypass -File deploy\windows\install_autostart.ps1 -Remove
+
+param(
+    [ValidateSet("localtunnel", "cloudflared")]
+    [string]$Tunnel = "localtunnel",
+    [switch]$Remove
+)
+#>
 
 param(
     [ValidateSet("localtunnel", "cloudflared")]
@@ -16,6 +29,12 @@ $Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $py = Join-Path $Root ".venv\Scripts\python.exe"
 if (-not (Test-Path $py)) {
     Write-Error "Нет .venv в $Root — создайте venv и pip install -r requirements.txt"
+}
+
+$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $isAdmin) {
+    Write-Warning "Нет прав администратора: Register-ScheduledTask с AtLogOn даст «Отказано в доступе»."
+    Write-Warning "Используйте без админа: deploy\windows\install_local_supervisor.ps1 (ярлык Startup + schtasks)."
 }
 
 $taskWorker = "TgRadioStreamer-Worker"
