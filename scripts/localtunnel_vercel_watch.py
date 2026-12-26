@@ -40,6 +40,7 @@ except ImportError:
     pass
 
 from bot.control_http import control_request_headers  # noqa: E402
+
 from scripts.dotenv_util import update_dotenv_key  # noqa: E402
 
 LT_URL_RE = re.compile(r"your url is:\s*(https://\S+)", re.IGNORECASE)

@@ -13,7 +13,6 @@ import logging
 
 from aiogram import Bot
 from aiogram.client.default import DefaultBotProperties
-
 from bot.config import BotConfig
 from bot.controller import LocalController
 from bot.handlers import build_dispatcher, register_bot_menu
