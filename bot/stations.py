@@ -227,6 +227,52 @@ STATIONS: tuple[Station, ...] = (
         "https://orfeyfm.hostingradio.ru:8034/orfeyfm128.mp3",
         "https://orfey.ru/favicon.ico",
     ),
+    Station(
+        "atmosfera",
+        "Атмосфера",
+        "лаунж / чилл",
+        "https://myradio24.org/atmo",
+        "",
+    ),
+    Station(
+        "rusradio",
+        "Русское Радио",
+        "русская эстрада",
+        "https://rusradio.hostingradio.ru/rusradio128.mp3",
+        "https://rusradio.ru/favicon.ico",
+    ),
+    Station(
+        "rodniki",
+        "Радио Родники",
+        "русская эстрада",
+        "https://rodniki.hostingradio.ru/rodniki128.mp3",
+        "https://rodniki.fm/favicon.ico",
+    ),
+    Station(
+        "relaxfm",
+        "Relax FM",
+        "лаунж / чилл",
+        # HLS ГПМ Радио (relax-fm.ru отдаёт тот же поток через плеер).
+        "https://hls-01-gpm.hostingradio.ru/relaxfm495/playlist.m3u8",
+        "https://relax-fm.ru/favicon.ico",
+        native_aac=True,
+    ),
+    Station(
+        "remixfm",
+        "Remix FM",
+        "танцевальная",
+        "https://rmx.amgradio.ru/remixfm.aacp",
+        "https://remixfm.ru/favicon.ico",
+        native_aac=True,
+    ),
+    Station(
+        "radio7",
+        "Радио 7 на семи холмах",
+        "русская эстрада",
+        "https://hls-01-regions.emgsound.ru/13_msk/playlist.m3u8",
+        "https://radio7.ru/favicon.ico",
+        native_aac=True,
+    ),
 )
 
 _EXTRA_LEGACY: dict[str, Station] = {

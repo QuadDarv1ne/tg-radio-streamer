@@ -146,6 +146,12 @@ STATION_SITES: dict[str, str] = {
     "energy": "https://www.energyfm.ru",
     "loveradio": "https://www.loveradio.ru",
     "orfey": "https://orfey.ru",
+    "atmosfera": "https://myradio24.org",
+    "rusradio": "https://rusradio.ru",
+    "rodniki": "https://rodniki.fm",
+    "relaxfm": "https://relax-fm.ru",
+    "remixfm": "https://remixfm.ru",
+    "radio7": "https://radio7.ru",
 }
 
 
