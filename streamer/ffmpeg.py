@@ -2,7 +2,16 @@
 
 from __future__ import annotations
 
+import re
+import subprocess
+
+from .proc_util import popen_flags
+
 VIDEO_MODES = ("black", "image", "none")
+
+# Порядок предпочтения H.264-энкодеров при VIDEO_ENCODER=auto:
+# NVENC (NVIDIA) → QSV (Intel) → AMF (AMD) → libx264 (CPU, доступен всегда).
+VIDEO_ENCODER_PREFERENCE = ("h264_nvenc", "h264_qsv", "h264_amf", "libx264")
 
 
 def needs_audio_transcode(source_url: str) -> bool:
@@ -39,6 +48,170 @@ def _double_bitrate(value: str) -> str:
     if suffix:
         return f"{int(number)}{suffix}"
     return str(int(number))
+
+
+def parse_encoders(encoders_output: str) -> list[str]:
+    """Имена энкодеров из вывода `ffmpeg -encoders`.
+
+    Строка таблицы: ' V....D h264_nvenc  NVIDIA NVENC H.264 encoder'.
+    """
+    found: list[str] = []
+    for line in encoders_output.splitlines():
+        # 6-й столбец — флаги (V/A/S + возможности), затем имя энкодера (\w+),
+        # поэтому служебные строки вида "V..... = Video" не попадают в список
+        match = re.match(r"\s*[A-Z.]{6}\s+(\w+)", line)
+        if match:
+            found.append(match.group(1))
+    return found
+
+
+def detect_encoders(ffmpeg_bin: str = "ffmpeg", *, timeout: float = 10.0) -> list[str]:
+    """Список энкодеров этой сборки ffmpeg; [] — определить не удалось."""
+    try:
+        out = subprocess.run(
+            [ffmpeg_bin, "-hide_banner", "-encoders"],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+            **popen_flags(),
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return parse_encoders(out.stdout or "")
+
+
+def resolve_video_encoder(requested: str, available: list[str]) -> str:
+    """VIDEO_ENCODER=auto → первый доступный энкодер по предпочтению.
+
+    Явно заданный энкодер возвращается как есть: не подменяем выбор
+    пользователя молча (ffmpeg сам сообщит, если энкодер недоступен).
+    """
+    value = (requested or "").strip()
+    if value.lower() != "auto":
+        return value or "libx264"
+    for encoder in VIDEO_ENCODER_PREFERENCE:
+        if encoder in available:
+            return encoder
+    return "libx264"
+
+
+def _video_encoder_args(encoder: str, *, gop: int, fps: int, bitrate: str) -> list[str]:
+    """Ключи кодирования под конкретный H.264-энкодер.
+
+    libx264 — программный (baseline + ultrafast + жёсткий CBR);
+    h264_amf / h264_nvenc / h264_qsv — аппаратные GPU-энкодеры: у каждого
+    свои ключи rate-control и набор поддерживаемых опций (x264-параметры
+    и -keyint_min им не подходят).
+    """
+    if encoder == "h264_amf":
+        # AMD AMF: profile baseline этой сборкой не поддерживается ("Invalid argument").
+        return [
+            "-usage",
+            "ultralowlatency",
+            "-quality",
+            "speed",
+            "-rc",
+            "cbr",
+            "-pix_fmt",
+            "yuv420p",
+            "-color_range",
+            "tv",
+            "-g",
+            str(gop),
+            "-keyint_min",
+            str(gop),
+            "-sc_threshold",
+            "0",
+            "-r",
+            str(fps),
+            "-fps_mode",
+            "cfr",
+            "-b:v",
+            bitrate,
+        ]
+    if encoder == "h264_nvenc":
+        # NVIDIA NVENC: p1 — самый быстрый пресет, ll — низкая задержка,
+        # cbr держит битрейт на статичной картинке (аналог nal-hrd=cbr у x264).
+        return [
+            "-preset",
+            "p1",
+            "-tune",
+            "ll",
+            "-rc",
+            "cbr",
+            "-pix_fmt",
+            "yuv420p",
+            "-color_range",
+            "tv",
+            "-g",
+            str(gop),
+            "-r",
+            str(fps),
+            "-fps_mode",
+            "cfr",
+            "-b:v",
+            bitrate,
+            "-maxrate",
+            bitrate,
+            "-bufsize",
+            _double_bitrate(bitrate),
+        ]
+    if encoder == "h264_qsv":
+        # Intel Quick Sync: nv12 — нативный формат, CBR через b:v/maxrate.
+        return [
+            "-preset",
+            "veryfast",
+            "-pix_fmt",
+            "nv12",
+            "-g",
+            str(gop),
+            "-r",
+            str(fps),
+            "-fps_mode",
+            "cfr",
+            "-b:v",
+            bitrate,
+            "-maxrate",
+            bitrate,
+            "-bufsize",
+            _double_bitrate(bitrate),
+        ]
+    # libx264 и прочие программные: baseline + ultrafast, CBR
+    # (minrate=maxrate=b:v + nal-hrd=cbr): на статике ABR не добирает битрейт,
+    # и VK Play Live видит 400k вместо заданных 800k.
+    return [
+        "-profile:v",
+        "baseline",
+        "-preset",
+        "ultrafast",
+        "-tune",
+        "stillimage",
+        "-pix_fmt",
+        "yuv420p",
+        "-color_range",
+        "tv",
+        "-g",
+        str(gop),
+        "-keyint_min",
+        str(gop),
+        "-sc_threshold",
+        "0",
+        "-r",
+        str(fps),
+        "-fps_mode",
+        "cfr",
+        "-b:v",
+        bitrate,
+        "-minrate",
+        bitrate,
+        "-maxrate",
+        bitrate,
+        "-bufsize",
+        _double_bitrate(bitrate),
+        "-x264-params",
+        "nal-hrd=cbr",
+    ]
 
 
 def build_args(
@@ -140,69 +313,9 @@ def build_args(
             "-c:v",
             video_encoder,
         ]
-        if video_encoder == "h264_amf":
-            # Аппаратный AMD-энкодер (iGPU/dGPU): разгружает CPU.
-            # profile baseline этой сборкой AMF не поддерживается ("Invalid argument").
-            args += [
-                "-usage",
-                "ultralowlatency",
-                "-quality",
-                "speed",
-                "-rc",
-                "cbr",
-                "-pix_fmt",
-                "yuv420p",
-                "-color_range",
-                "tv",
-                "-g",
-                str(gop),
-                "-keyint_min",
-                str(gop),
-                "-sc_threshold",
-                "0",
-                "-r",
-                str(fps_n),
-                "-fps_mode",
-                "cfr",
-                "-b:v",
-                video_bitrate,
-            ]
-        else:
-            # Программный libx264: ultrafast + baseline — минимальная нагрузка на CPU.
-            # CBR (minrate=maxrate=b:v + nal-hrd=cbr): на статичной картинке ABR не
-            # добирает битрейт, и площадки (VK Play Live) видят 400k вместо заданных 800k.
-            args += [
-                "-profile:v",
-                "baseline",
-                "-preset",
-                "ultrafast",
-                "-tune",
-                "stillimage",
-                "-pix_fmt",
-                "yuv420p",
-                "-color_range",
-                "tv",
-                "-g",
-                str(gop),
-                "-keyint_min",
-                str(gop),
-                "-sc_threshold",
-                "0",
-                "-r",
-                str(fps_n),
-                "-fps_mode",
-                "cfr",
-                "-b:v",
-                video_bitrate,
-                "-minrate",
-                video_bitrate,
-                "-maxrate",
-                video_bitrate,
-                "-bufsize",
-                _double_bitrate(video_bitrate),
-                "-x264-params",
-                "nal-hrd=cbr",
-            ]
+        # Ключи кодирования зависят от энкодера (CPU libx264 / GPU amf·nvenc·qsv):
+        # у аппаратных нет x264-параметров и свой rate-control.
+        args += _video_encoder_args(video_encoder, gop=gop, fps=fps_n, bitrate=video_bitrate)
     else:
         args += ["-map", "0:a:0", "-map_metadata", "-1"]
 

@@ -26,7 +26,15 @@ VIDEO_PRESETS: dict[str, VideoPreset] = {
     # Лёгкий режим Telegram: минимум CPU/трафика, для аудио-эфира достаточно.
     "tg": VideoPreset("tg", "Telegram лёгкий", "🟢", "640x360", "10", "80k"),
     # Рекомендации VK Видео Live: 30 к/с, ключ. кадр 2 c (GOP = 2×fps).
-    "vk": VideoPreset("vk", "VK стандарт", "🟡", "640x360", "30", "800k"),
+    "vk": VideoPreset(
+        "vk",
+        "VK стандарт",
+        "🟡",
+        "640x360",
+        "30",
+        "800k",
+        note="Ключ. кадр 2 с (GOP 60) — соответствует рекомендациям VK Play Live.",
+    ),
     # Full HD: на 2 vCPU не тянет (~180% CPU) — предупреждение в note.
     "hd": VideoPreset(
         "hd",

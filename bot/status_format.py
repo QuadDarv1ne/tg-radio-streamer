@@ -27,6 +27,50 @@ def fmt_duration(seconds: int) -> str:
     return f"{s}с"
 
 
+def fmt_bytes(value: int | float | None) -> str:
+    """Человекочитаемый размер: 512 МБ, 1.5 ГБ."""
+    if value is None:
+        return "?"
+    size = float(value)
+    if size < 1024:
+        return f"{int(size)} Б"
+    for unit in ("КБ", "МБ", "ГБ", "ТБ"):
+        size /= 1024
+        if size < 1024 or unit == "ТБ":
+            return f"{size:.1f} {unit}"
+    return f"{size:.1f} ТБ"
+
+
+def format_resources(res: dict[str, Any] | None) -> list[str]:
+    """Строки ресурсов хоста (CPU/RAM/диск/GPU) для Telegram; [] — данных нет."""
+    if not res:
+        return []
+    lines: list[str] = []
+    cpu = res.get("cpu") or {}
+    mem = res.get("memory") or {}
+    disk = res.get("disk") or {}
+    parts: list[str] = []
+    if cpu.get("percent") is not None:
+        cores = cpu.get("count")
+        parts.append(f"CPU {cpu['percent']}%" + (f" ({cores} ядер)" if cores else ""))
+    if mem.get("percent") is not None:
+        parts.append(f"RAM {mem['percent']}% ({fmt_bytes(mem.get('used'))}/{fmt_bytes(mem.get('total'))})")
+    if disk.get("percent") is not None:
+        parts.append(f"Диск {disk['percent']}% (свободно {fmt_bytes(disk.get('free'))})")
+    if parts:
+        lines.append(" · ".join(parts))
+    for gpu in res.get("gpu") or []:
+        name = html.escape(str(gpu.get("name", "GPU")))
+        detail: list[str] = []
+        if gpu.get("util") is not None:
+            detail.append(f"{gpu['util']}%")
+        if gpu.get("mem_used_mb") is not None and gpu.get("mem_total_mb") is not None:
+            detail.append(f"{gpu['mem_used_mb']}/{gpu['mem_total_mb']} МБ")
+        suffix = f" — {', '.join(detail)}" if detail else ""
+        lines.append(f"🎮 {name}{suffix}")
+    return lines
+
+
 def format_status(st: dict[str, Any]) -> str:
     src_url = str(st.get("source", "?"))
     station = station_for_source(src_url)
@@ -51,6 +95,7 @@ def format_status(st: dict[str, Any]) -> str:
             f"Воркер работает: {fmt_duration(st.get('worker_uptime', 0))}",
         ]
     )
+    lines.extend(format_resources(st.get("resources")))
     if station:
         lines.append(
             "Название эфира в Telegram (вручную при старте RTMP): "

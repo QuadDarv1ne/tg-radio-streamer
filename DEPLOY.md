@@ -42,6 +42,7 @@ Fly.io / Railway. Бот уже может жить на Vercel (полный, a
 | `RADIO_URL` | нет | Источник звука (по умолчанию Radio Paradise AAC-320) |
 | `VIDEO_MODE` | нет (=black) | `black` — чёрный кадр (стабильнее всего), `image`, `none` |
 | `VIDEO_IMAGE` / `VIDEO_SIZE` / `VIDEO_FPS` / `VIDEO_BITRATE` | нет | Картинка/разрешение/FPS/битрейт видеодорожки |
+| `VIDEO_ENCODER` | нет (=libx264) | Энкодер видео: `libx264` (CPU) или `auto` — автоопределение GPU (`h264_nvenc`/`h264_qsv`/`h264_amf`), иначе CPU |
 | `FFMPEG_BIN` | нет (=ffmpeg) | Путь к ffmpeg |
 | `DATA_DIR` | нет (=data) | Каталог `targets.json` и логов ffmpeg |
 | `CONTROL_HOST` / `CONTROL_PORT` | нет (=0.0.0.0:8080) | Адрес control API |
@@ -105,10 +106,16 @@ systemctl status tg-radio-streamer --no-pager
 Проверка на сервере:
 
 ```bash
-curl -s http://127.0.0.1:8080/health        # {"ok":true,...}
+curl -s http://127.0.0.1:8080/health        # {"ok":true,...} + ресурсы (CPU/RAM/диск/GPU)
 curl -s http://127.0.0.1:8080/metrics     # Prometheus text (без токена)
 curl -s -H "X-Control-Token: ТОКЕН" http://127.0.0.1:8080/status
 ```
+
+Мониторинг ресурсов: `/status` и `/health` показывают загрузку CPU, объём/заполненность
+диска (SSD), память и GPU (если есть `nvidia-smi`). Те же значения отдаются в Prometheus
+(`tg_radio_cpu_percent`, `tg_radio_memory_percent`, `tg_radio_disk_percent`,
+`tg_radio_disk_free_bytes`, `tg_radio_gpu_util_percent`, `tg_radio_gpu_memory_*`) — отдельной
+настройки не требуется. Бот показывает ресурсы в `/status` и сводке метрик.
 
 ---
 

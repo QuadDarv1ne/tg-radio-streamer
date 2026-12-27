@@ -29,6 +29,7 @@ except ImportError:
 from bot.config import split_ids  # noqa: E402
 from bot.stations import STATIONS  # noqa: E402
 from bot.worker_monitor import fetch_worker_json, probe_worker  # noqa: E402
+from streamer.ffmpeg import detect_encoders  # noqa: E402
 from streamer.proc_util import popen_flags  # noqa: E402
 from streamer.station_art import art_file_path  # noqa: E402
 from streamer.version import __version__  # noqa: E402
@@ -149,6 +150,15 @@ def run_checks() -> tuple[list[dict], int]:
     webhook = os.getenv("WEBHOOK_SECRET", "")
     if control_url or webhook:
         add("WEBHOOK_SECRET", bool(webhook), "задан" if webhook else "пуст (нужен для Vercel/Netlify)")
+
+    encoders = detect_encoders(ffmpeg_bin)
+    hw = [enc for enc in ("h264_nvenc", "h264_qsv", "h264_amf") if enc in encoders]
+    add(
+        "video_encoder",
+        True,
+        f"GPU-энкодеры: {', '.join(hw) if hw else 'нет (только CPU libx264)'}"
+        f" · VIDEO_ENCODER=auto выберет {'GPU' if hw else 'libx264'}",
+    )
 
     art_dir = os.path.join(data_dir, "art")
     need = len(STATIONS)

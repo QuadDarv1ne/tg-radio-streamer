@@ -4,7 +4,7 @@ from __future__ import annotations
 import html
 from typing import Any
 
-from .status_format import fmt_duration
+from .status_format import fmt_duration, format_resources
 
 
 def format_metrics_summary(st: dict[str, Any]) -> str:
@@ -22,6 +22,7 @@ def format_metrics_summary(st: dict[str, Any]) -> str:
         f"Uptime воркера: {fmt_duration(st.get('worker_uptime', 0))}",
         f"Источник: <code>{html.escape(str(st.get('source', '?')))}</code>",
     ]
+    lines.extend(format_resources(st.get("resources")))
     if stalled:
         names = ", ".join(html.escape(n) for n in stalled)
         lines.append(f"⚠️ Включены, но не стримят: <b>{names}</b>")

@@ -27,12 +27,13 @@ from .asyncio_util import install_windows_asyncio_log_filter, install_windows_pr
 from .config import WorkerConfig
 from .data_backup import backup_data_dir
 from .favorites import load_favorites, save_favorites, toggle_favorite
-from .ffmpeg import build_args
+from .ffmpeg import build_args, detect_encoders, resolve_video_encoder
 from .fs_util import file_mtime
 from .log_util import tail_lines, truncate_log_if_large
 from .metrics import render_prometheus
 from .notify import Notifier
 from .proc_util import kill_process_tree, kill_process_tree_async, popen_flags
+from .resources import collect_resources
 from .station_art import probe_image_size_cached, resolve_video_cover
 from .targets import Target, TargetStore, parse_seed
 from .version import __version__
@@ -233,6 +234,8 @@ class StreamerWorker:
         self.processes: dict[str, FFmpegProcess] = {}
         self.notifier = Notifier(cfg.bot_token, cfg.admin_ids)
         self.source = self._load_source() or cfg.radio_url
+        # энкодер видеодорожки: "auto" разрешается в _resolve_encoder (детект GPU)
+        self.video_encoder = cfg.video_encoder or "libx264"
         # сеть из конструктора убрана: probe_radio_url блокирует до 36 с,
         # проверка источника идёт в run_worker/run_local после старта loop
         self._started_at = time.monotonic()
@@ -242,6 +245,7 @@ class StreamerWorker:
         self._fanout_names: tuple[str, ...] | None = None
         self._cover_cache: tuple[float, tuple[str, str, str | None]] | None = None
         self._image_size_cache: dict[str, tuple[float, float, tuple[int, int] | None]] = {}
+        self._resources_cache: tuple[float, dict[str, Any]] | None = None
 
     def _resolved_cover(self, *, ttl: float = 5.0, source: str = "") -> tuple[str, str, str | None]:
         """resolve_video_cover с TTL-кэшем: /health и /metrics дёргают его часто,
@@ -264,6 +268,17 @@ class StreamerWorker:
         )
         if not source:
             self._cover_cache = (now, value)
+        return value
+
+    def _resources(self, *, ttl: float = 5.0) -> dict[str, Any]:
+        """Ресурсы хоста (CPU/RAM/диск/GPU) с TTL-кэшем: /status и /health
+        дёргаются часто, а nvidia-smi и скан диска — не бесплатные."""
+        cached = self._resources_cache
+        now = time.monotonic()
+        if cached is not None and now - cached[0] < ttl:
+            return cached[1]
+        value = collect_resources(self.cfg.data_dir)
+        self._resources_cache = (now, value)
         return value
 
     def _enabled_targets(self) -> list[Target]:
@@ -301,6 +316,23 @@ class StreamerWorker:
         self._save_source(fallback)
         st = station_for_source(fallback) or default_station()
         self._save_source_station(st.id)
+
+    async def _resolve_encoder(self) -> None:
+        """VIDEO_ENCODER=auto → автоопределение аппаратного энкодера.
+
+        Детект запускает `ffmpeg -encoders` (subprocess) — только вне event loop.
+        """
+        requested = (self.cfg.video_encoder or "").strip()
+        if requested.lower() != "auto":
+            self.video_encoder = requested or "libx264"
+            return
+        available = await asyncio.to_thread(detect_encoders, self.cfg.ffmpeg_bin)
+        self.video_encoder = resolve_video_encoder("auto", available)
+        log.info(
+            "VIDEO_ENCODER=auto → выбран %s (доступны: %s)",
+            self.video_encoder,
+            ", ".join(available) or "нет данных",
+        )
 
     def _encode_kwargs_for(self, targets: list[Target]) -> dict[str, Any]:
         """kwargs энкода для группы целей: конфигурация берётся от первой.
@@ -340,7 +372,7 @@ class StreamerWorker:
             "video_bitrate": bitrate,
             "audio_aac_bitrate": self.cfg.audio_aac_bitrate,
             "ffmpeg_threads": self.cfg.ffmpeg_threads,
-            "video_encoder": self.cfg.video_encoder,
+            "video_encoder": self.video_encoder,
         }
 
     def _ffmpeg_encode_kwargs(self) -> dict[str, Any]:
@@ -389,7 +421,7 @@ class StreamerWorker:
             "video_bitrate": bitrate,
             "audio_aac_bitrate": self.cfg.audio_aac_bitrate,
             "ffmpeg_threads": self.cfg.ffmpeg_threads,
-            "video_encoder": self.cfg.video_encoder,
+            "video_encoder": self.video_encoder,
         }
 
     async def _dissolve_fanout(self) -> None:
@@ -489,6 +521,10 @@ class StreamerWorker:
     async def _spawn_fanout(self, targets: list[Target]) -> None:
         if len(targets) < 2:
             raise ValueError("fanout: нужно минимум 2 цели")
+        # счётчик рестартов и флаг сбоя наследуются, как в _spawn: иначе
+        # watchdog-рестарт fanout каждый раз обнулял статистику
+        prev_restarts = max((p.restarts for p in self.processes.values() if p), default=0)
+        prev_crashed = any(p.crashed for p in self.processes.values() if p)
         killed = 0
         for t in targets:
             killed += await kill_orphan_ffmpeg_publishers_async(t.url)
@@ -504,6 +540,8 @@ class StreamerWorker:
             *build_args(**(await self._ffmpeg_encode_kwargs_async(targets)), tee_urls=urls),
         ]
         proc = FFmpegProcess("fanout", args, log_path)
+        proc.restarts = prev_restarts
+        proc.crashed = prev_crashed
         try:
             await proc.spawn()
         except FileNotFoundError as exc:
@@ -944,8 +982,9 @@ class StreamerWorker:
             "source": self.source,
             "video_mode": eff_mode,
             "cover_station": cover_id,
-            "video_encoder": self.cfg.video_encoder,
+            "video_encoder": self.video_encoder,
             "worker_uptime": int(time.monotonic() - self._started_at),
+            "resources": self._resources(),
             "targets": targets,
         }
 
@@ -1006,8 +1045,10 @@ class StreamerWorker:
         names = tuple(sorted(t.name for t in group))
         head = group[0]
         is_fanout = self.cfg.ffmpeg_fanout and len(group) >= 2 if fanout is None else fanout
-        proc_key = "fanout" if is_fanout else head.name
-        proc = self.processes.get(proc_key)
+        # fanout-процесс хранится под именами всех целей группы (_spawn_fanout),
+        # ключ "fanout" — только его внутреннее имя: ищем по первому имени,
+        # иначе watchdog не найдёт живой процесс и пересоздаст группу каждый тик
+        proc = self.processes.get(head.name)
 
         running_ok = (
             proc is not None
@@ -1037,7 +1078,7 @@ class StreamerWorker:
             detail = f"; {last_error}" if last_error else ""
             log.warning(
                 "[%s] ffmpeg завершился (код %s), рестартов: %s%s",
-                proc_key,
+                proc.name,
                 exit_code,
                 proc.restarts,
                 detail,
@@ -1115,6 +1156,7 @@ class StreamerWorker:
                 "running_streams": running,
                 "targets_total": len(self.store.all()),
                 "worker_uptime": int(time.monotonic() - self._started_at),
+                "resources": self._resources(),
             }
 
         @app.get("/status")
@@ -1275,6 +1317,7 @@ async def run_worker(cfg: WorkerConfig, host: str | None = None, port: int | Non
     # probe_admins тянет сеть (getMe/сообщения) — HTTP API должен подняться раньше,
     # чтобы бот/супервайзер не ждали; сбой проверки не мешает стриму.
     admin_probe = asyncio.create_task(worker.notifier.probe_admins())
+    await worker._resolve_encoder()
     await worker._ensure_source_available_async()
     await worker.autostart()
     server = uvicorn.Server(

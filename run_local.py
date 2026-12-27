@@ -1,4 +1,4 @@
-"""Локальный режим «всё в одном процессе»: бот (long polling) + FFmpeg-стример.
+"""Локальный режим "всё в одном процессе": бот (long polling) + FFmpeg-стример.
 
 Запуск:
     python run_local.py
@@ -36,6 +36,7 @@ async def main() -> None:
 
     install_windows_proactor_exception_handler(asyncio.get_running_loop())
     worker = StreamerWorker(WorkerConfig())
+    await worker._resolve_encoder()
     await worker._ensure_source_available_async()
     # probe_admins тянет сеть — не блокируем autostart стримов
     await worker.autostart()
