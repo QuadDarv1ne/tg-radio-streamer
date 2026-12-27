@@ -3,47 +3,64 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>tg-radio-streamer</title>
-<style>
-  :root { color-scheme: dark; }
-  * { box-sizing: border-box; }
-  body {
-    margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
-    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-    background: #0f1115; color: #e8eaf0; padding: 24px;
-  }
-  .card {
-    max-width: 640px; width: 100%; background: #171a21; border: 1px solid #2a2f3a;
-    border-radius: 16px; padding: clamp(20px, 5vw, 40px);
-  }
-  h1 { font-size: clamp(1.3rem, 4vw, 1.9rem); margin: 0 0 .5em; }
-  p { line-height: 1.6; color: #aab2c5; margin: .4em 0; }
-  code { background: #0f1115; padding: 2px 8px; border-radius: 6px; font-size: .95em; color: #7ec7ff; }
-  .ok { color: #5ce08a; font-weight: 600; }
-</style>
+<title>tg-radio-streamer — радио в Telegram</title>
+<meta name="description" content="Статус радио-стримера: эфиры Telegram и VK, каталог станций, настройка.">
+<link rel="stylesheet" href="styles.css?v=3">
+<script src="app.js?v=3" defer></script>
 </head>
 <body>
-<main class="card">
-  <h1>📻 tg-radio-streamer</h1>
-  <p class="ok" id="health">Бот и вебхук работают.</p>
-  <p id="worker-hint" hidden></p>
-  <p>Эндпоинт для Telegram: <code>/webhook</code>. Мониторинг: <code>/health</code>. Сам стример (FFmpeg) живёт на отдельной машине — VPS, домашнем ПК или в облаке. Инструкция — в README репозитория.</p>
+<header class="site-header">
+  <div class="header-inner">
+    <a class="site-logo" href="index.html">📻 tg-radio-streamer</a>
+    <nav class="site-nav" aria-label="Основная навигация">
+      <button class="menu-button" type="button" popovertarget="site-menu" popovertargetaction="toggle" aria-controls="site-menu">
+        Меню
+      </button>
+      <ul id="site-menu" class="site-menu" popover="auto">
+        <li><a href="index.html">Главная</a></li>
+        <li><a href="stations.html">Станции</a></li>
+        <li><a href="setup.html">Настройка</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <section class="hero">
+    <h1>Радио-стример: спокойный эфир 24/7</h1>
+    <p class="lead">Один воркер с FFmpeg берёт поток радиостанции и ведёт прямые эфиры
+    в Telegram и VK Play Live. Бот управляет эфирами: станции, качество, включение и выключение целей.</p>
+
+    <div class="status" id="worker-status" aria-live="polite">
+      <span class="status-item"><span class="status-label">Бот:</span> <span class="status-value is-ok" id="st-bot">проверяем…</span></span>
+      <span class="status-item"><span class="status-label">Воркер:</span> <span class="status-value" id="st-worker">проверяем…</span></span>
+    </div>
+  </section>
+
+  <div class="cards">
+    <section class="card">
+      <h2>📡 Эфиры</h2>
+      <p>Текущие цели и их состояние показывает бот — команда <code>/status</code>.
+      Здесь виден краткий статус воркера: жив ли он и сколько эфиров идёт.</p>
+    </section>
+    <section class="card">
+      <h2>🎵 Станции</h2>
+      <p>Каталог потоков: Radio Paradise, Европа Плюс, Радио Рекорд, новогодние и другие.
+      Поиск и переключение эфира — в боте, полный список — на странице <a class="text-link" href="stations.html">Станции</a>.</p>
+    </section>
+    <section class="card">
+      <h2>⚙️ Настройка</h2>
+      <p>Пресеты качества (Telegram лёгкий, VK стандарт, Full HD) и инструкции развёртывания
+      воркера на своём сервере — в разделе <a class="text-link" href="setup.html">Настройка</a>.</p>
+    </section>
+  </div>
 </main>
-<script>
-(async () => {
-  try {
-    const r = await fetch("/health");
-    const d = await r.json();
-    if (d.worker) {
-      const el = document.getElementById("worker-hint");
-      el.hidden = false;
-      const w = d.worker;
-      el.textContent = w.ok
-        ? "Воркер: ок" + (w.running_streams != null ? " · эфир " + w.running_streams + "/" + w.targets_total : "")
-        : "Воркер: " + (w.message || "недоступен");
-    }
-  } catch (_) { /* статика без /health */ }
-})();
-</script>
+
+<footer class="site-footer">
+  <div class="footer-inner">
+    <span>Дуплей Максим Игоревич - Dupley Maxim Igorevich (maestro7it, quadd4rv1n7)</span>
+    <a href="https://github.com/QuadDarv1ne/tg-radio-streamer">GitHub</a>
+  </div>
+</footer>
 </body>
 </html>

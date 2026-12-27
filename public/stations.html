@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Станции — tg-radio-streamer</title>
+<meta name="description" content="Каталог радиостанций стримера: потоки, жанры, AAC-качество.">
+<link rel="stylesheet" href="styles.css?v=3">
+<script src="stations.js?v=3" defer></script>
+<script src="app.js?v=3" defer></script>
+</head>
+<body>
+<header class="site-header">
+  <div class="header-inner">
+    <a class="site-logo" href="index.html">📻 tg-radio-streamer</a>
+    <nav class="site-nav" aria-label="Основная навигация">
+      <button class="menu-button" type="button" popovertarget="site-menu" popovertargetaction="toggle" aria-controls="site-menu">
+        Меню
+      </button>
+      <ul id="site-menu" class="site-menu" popover="auto">
+        <li><a href="index.html">Главная</a></li>
+        <li><a href="stations.html">Станции</a></li>
+        <li><a href="setup.html">Настройка</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <section class="hero">
+    <h1>Каталог станций</h1>
+    <p class="lead">Потоки, которые воркер может взять в эфир. Выбор станции — в боте:
+    команда <code>/stations</code> или кнопки на экране эфира. Избранное помечается звёздочкой ★.</p>
+    <search>
+      <label class="visually-hidden" for="station-search">Поиск станции</label>
+      <input class="search-box" type="search" id="station-search" placeholder="Поиск: название или жанр…"
+             autocomplete="off">
+    </search>
+  </section>
+
+  <div class="stations-grid" id="stations-grid"></div>
+  <p class="empty-note" id="stations-empty" hidden>Ничего не нашлось — попробуйте другой запрос.</p>
+</main>
+
+<footer class="site-footer">
+  <div class="footer-inner">
+    <span>Дуплей Максим Игоревич - Dupley Maxim Igorevich (maestro7it, quadd4rv1n7)</span>
+    <a href="https://github.com/QuadDarv1ne/tg-radio-streamer">GitHub</a>
+  </div>
+</footer>
+</body>
+</html>

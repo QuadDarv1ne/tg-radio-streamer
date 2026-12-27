@@ -1,0 +1,459 @@
+/* tg-radio-streamer: общий стиль сайта (спокойная тёмная тема). */
+@layer reset, base, components, utilities;
+
+@layer reset {
+  * {
+    box-sizing: border-box;
+  }
+
+  body {
+    margin: 0;
+  }
+
+  img,
+  svg {
+    display: block;
+    max-inline-size: 100%;
+  }
+}
+
+@layer base {
+  :root {
+    color-scheme: dark;
+    --bg: #0f1115;
+    --surface: #171a21;
+    --surface-2: #1d212b;
+    --border: #2a2f3a;
+    --text: #e8eaf0;
+    --text-muted: #aab2c5;
+    --accent: #7ec7ff;
+    --ok: #5ce08a;
+    --warn: #e8c468;
+    --bad: #e88484;
+    --radius: 14px;
+    --header-h: 3.5rem;
+  }
+
+  body {
+    min-height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.6;
+    background: var(--bg);
+    color: var(--text);
+  }
+
+  a {
+    color: var(--accent);
+    text-decoration: none;
+  }
+
+  a:hover {
+    text-decoration: underline;
+  }
+
+  code {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    padding: 0.1em 0.45em;
+    border-radius: 6px;
+    font-size: 0.92em;
+    color: var(--accent);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      transition-duration: 0.01ms !important;
+      animation-duration: 0.01ms !important;
+    }
+  }
+}
+
+@layer components {
+  /* --- Шапка с меню (popover на узких, inline на широких) --- */
+  .site-header {
+    border-block-end: 1px solid var(--border);
+    background: var(--surface);
+  }
+
+  .header-inner {
+    max-inline-size: 60rem;
+    margin-inline: auto;
+    padding-block: 0.5rem;
+    padding-inline: 1rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    min-block-size: var(--header-h);
+  }
+
+  /* Ширину строки измеряет app.js: строка не сжимается */
+  .header-inner > * {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
+  .site-logo {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-weight: 650;
+    color: var(--text);
+    font-size: 1.05rem;
+  }
+
+  .site-logo:hover {
+    text-decoration: none;
+    color: var(--accent);
+  }
+
+  .menu-button {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.5rem 0.9rem;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text);
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .menu-button:hover {
+    border-color: var(--accent);
+  }
+
+  .site-menu {
+    /* Узкий layout: popover, привязан к кнопке. Сам ul — и есть меню.
+       Точные top/right выставляет app.js по кнопке при открытии. */
+    position: fixed;
+    inset: auto;
+    inset-block-start: 3.75rem; /* fallback, пока JS не поставил точные значения */
+    inset-inline-end: 1rem;
+    inline-size: min(80dvw, 18rem);
+    max-block-size: calc(100dvh - 5rem);
+    overflow: auto;
+    margin: 0.25rem 0 0;
+    padding: 0.4rem;
+    list-style: none;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: 0 12px 32px rgb(0 0 0 / 0.45);
+  }
+
+  .site-menu a {
+    display: block;
+    padding: 0.6rem 0.8rem;
+    border-radius: 8px;
+    color: var(--text);
+  }
+
+  .site-menu a:hover {
+    background: var(--surface-2);
+    text-decoration: none;
+  }
+
+  .site-header.is-wide .menu-button {
+    display: none;
+  }
+
+  .site-header.is-wide .site-menu {
+    position: static;
+    display: flex;
+    gap: 0.25rem;
+    inline-size: auto;
+    max-block-size: none;
+    overflow: visible;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .site-header.is-wide .site-menu a {
+    padding: 0.4rem 0.8rem;
+    color: var(--text-muted);
+  }
+
+  .site-header.is-wide .site-menu a:hover {
+    color: var(--text);
+    background: var(--surface-2);
+  }
+
+  .site-menu a[aria-current="page"] {
+    color: var(--accent);
+    font-weight: 600;
+    background: var(--surface-2);
+  }
+
+  .site-header.is-wide .site-menu a[aria-current="page"] {
+    background: transparent;
+    box-shadow: inset 0 -2px 0 var(--accent);
+    border-radius: 0;
+  }
+
+  /* Полифилл popover: комбинируем с :is(), иначе правило целиком отбрасывается */
+  [popover]:where(:popover-open, .\:popover-open) {
+    display: block;
+  }
+
+  @supports not selector(:popover-open) {
+    [popover]:not(.\:popover-open) {
+      display: none;
+    }
+  }
+
+  /* --- Основной контент --- */
+  main {
+    flex: 1;
+    width: 100%;
+    max-inline-size: 60rem;
+    margin-inline: auto;
+    padding-block: 1.5rem 3rem;
+    padding-inline: 1rem;
+  }
+
+  .hero {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: clamp(1.2rem, 4vw, 2.2rem);
+    margin-block-end: 1.5rem;
+  }
+
+  h1 {
+    font-size: clamp(1.35rem, 4vw, 1.9rem);
+    margin: 0 0 0.4em;
+    line-height: 1.25;
+  }
+
+  h2 {
+    font-size: 1.15rem;
+    margin: 0 0 0.6em;
+  }
+
+  .lead {
+    color: var(--text-muted);
+    margin: 0.3em 0;
+  }
+
+  .cards {
+    display: grid;
+    gap: 1rem;
+    grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+    margin-block: 1.5rem;
+  }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 1.1rem 1.2rem;
+  }
+
+  .card h2 {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .card p {
+    margin: 0.35em 0;
+    color: var(--text-muted);
+  }
+
+  .card a.text-link {
+    display: inline-block;
+    margin-block-start: 0.5em;
+  }
+
+  /* Статус эфиров */
+  .status {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem 2rem;
+    align-items: baseline;
+    margin-block-start: 0.8rem;
+  }
+
+  .status-item {
+    display: flex;
+    align-items: baseline;
+    gap: 0.45rem;
+  }
+
+  .status-label {
+    color: var(--text-muted);
+  }
+
+  .status-value {
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .status-value.is-ok {
+    color: var(--ok);
+  }
+
+  .status-value.is-bad {
+    color: var(--bad);
+  }
+
+  .status-value.is-warn {
+    color: var(--warn);
+  }
+
+  /* Каталог станций */
+  .search-box {
+    inline-size: 100%;
+    padding: 0.65rem 0.9rem;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+    margin-block: 0.4rem 1rem;
+  }
+
+  .search-box:focus {
+    border-color: var(--accent);
+    outline: none;
+  }
+
+  .stations-grid {
+    display: grid;
+    gap: 0.75rem;
+    grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+  }
+
+  .station {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 0.8rem 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+
+  .station-name {
+    font-weight: 600;
+  }
+
+  .station-genre {
+    color: var(--text-muted);
+    font-size: 0.9rem;
+  }
+
+  .station-tags {
+    display: flex;
+    gap: 0.4rem;
+    margin-block-start: 0.35rem;
+  }
+
+  .tag {
+    font-size: 0.75rem;
+    padding: 0.12rem 0.55rem;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    color: var(--text-muted);
+  }
+
+  .tag.is-aac {
+    color: var(--ok);
+    border-color: color-mix(in srgb, var(--ok) 40%, transparent);
+  }
+
+  .empty-note {
+    color: var(--text-muted);
+    padding-block: 1rem;
+  }
+
+  /* Инструкция */
+  .steps {
+    display: grid;
+    gap: 1rem;
+    counter-reset: step;
+  }
+
+  .step {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 1rem 1.2rem;
+  }
+
+  .step > h2 {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+  }
+
+  .step-number {
+    counter-increment: step;
+    display: inline-grid;
+    place-items: center;
+    inline-size: 1.7rem;
+    block-size: 1.7rem;
+    border-radius: 50%;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    color: var(--accent);
+    font-size: 0.9rem;
+    font-weight: 650;
+  }
+
+  .step-number::before {
+    content: counter(step);
+  }
+
+  pre {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 0.8rem 1rem;
+    overflow-x: auto;
+    font-size: 0.9rem;
+  }
+
+  /* --- Подвал --- */
+  .site-footer {
+    border-block-start: 1px solid var(--border);
+    color: var(--text-muted);
+    font-size: 0.9rem;
+  }
+
+  .site-footer .footer-inner {
+    max-inline-size: 60rem;
+    margin-inline: auto;
+    padding-block: 1.1rem;
+    padding-inline: 1rem;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1.5rem;
+    justify-content: space-between;
+  }
+}
+
+@layer utilities {
+  .visually-hidden {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}

@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Настройка — tg-radio-streamer</title>
+<meta name="description" content="Пресеты качества эфира, источники и развёртывание воркера на своём сервере.">
+<link rel="stylesheet" href="styles.css?v=3">
+<script src="app.js?v=3" defer></script>
+</head>
+<body>
+<header class="site-header">
+  <div class="header-inner">
+    <a class="site-logo" href="index.html">📻 tg-radio-streamer</a>
+    <nav class="site-nav" aria-label="Основная навигация">
+      <button class="menu-button" type="button" popovertarget="site-menu" popovertargetaction="toggle" aria-controls="site-menu">
+        Меню
+      </button>
+      <ul id="site-menu" class="site-menu" popover="auto">
+        <li><a href="index.html">Главная</a></li>
+        <li><a href="stations.html">Станции</a></li>
+        <li><a href="setup.html">Настройка</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <section class="hero">
+    <h1>Настройка эфира</h1>
+    <p class="lead">Качество и источник задаются отдельно для каждой цели — прямо в боте,
+    экран «Настройки цели» (кнопка ⚙️ рядом с целью в <code>/status</code>).</p>
+  </section>
+
+  <section aria-labelledby="presets-h">
+    <h2 id="presets-h">Пресеты качества</h2>
+    <div class="cards">
+      <section class="card">
+        <h2>🟢 Telegram лёгкий</h2>
+        <p>640×360 @ 10 fps, 80 kbps</p>
+        <p>Минимум нагрузки на CPU и трафика. Для аудио-эфира в Telegram этого достаточно.</p>
+      </section>
+      <section class="card">
+        <h2>🟡 VK стандарт</h2>
+        <p>640×360 @ 30 fps, 800 kbps</p>
+        <p>Рекомендации VK Play Live: ключевой кадр 2 с (GOP = 2 × fps).</p>
+      </section>
+      <section class="card">
+        <h2>🔴 Full HD</h2>
+        <p>1920×1080 @ 30 fps, 2500 kbps</p>
+        <p>Нужно 4+ vCPU: на слабой ВМ будут рестарты потока.</p>
+      </section>
+    </div>
+  </section>
+
+  <section aria-labelledby="deploy-h" style="margin-block-start: 2rem;">
+    <h2 id="deploy-h">Свой сервер одной командой</h2>
+    <div class="steps">
+      <section class="step">
+        <h2><span class="step-number" aria-hidden="true"></span>Подготовьте Ubuntu-сервер</h2>
+        <p>Подойдёт ВМ с 2 vCPU и 2 ГБ RAM. Скрипт сам поставит ffmpeg, настроит ufw,
+        пользователя radio, systemd-сервис и cron-бэкапы:</p>
+        <pre><code>bash deploy/server_setup.sh &lt;IP-адрес-сервера&gt;</code></pre>
+      </section>
+      <section class="step">
+        <h2><span class="step-number" aria-hidden="true"></span>Заполните .env</h2>
+        <p>Минимум: <code>TELEGRAM_BOT_TOKEN</code>, <code>ADMIN_IDS</code>,
+        <code>CONTROL_URL</code> (http://IP:8080), <code>CONTROL_TOKEN</code>.
+        Полный список — в <code>.env.example</code>.</p>
+      </section>
+      <section class="step">
+        <h2><span class="step-number" aria-hidden="true"></span>Подключите эфир в боте</h2>
+        <p>Команда <code>/start</code> поднимает эфир на всех включённых целях.
+        RTMP-адреса целей добавляются в боте: «Добавить цель» в главном меню.</p>
+      </section>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="footer-inner">
+    <span>Дуплей Максим Игоревич - Dupley Maxim Igorevich (maestro7it, quadd4rv1n7)</span>
+    <a href="https://github.com/QuadDarv1ne/tg-radio-streamer">GitHub</a>
+  </div>
+</footer>
+</body>
+</html>
