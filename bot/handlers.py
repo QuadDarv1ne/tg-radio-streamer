@@ -19,6 +19,8 @@ from streamer.version import __version__
 from .catalog_health import effective_catalog_for_controller, fetch_station_health
 from .config import split_ids
 from .controller import Controller, ControllerError
+from .favorites_kb import favorites_empty_keyboard as favorites_empty_keyboard_dict
+from .favorites_kb import favorites_keyboard as favorites_keyboard_dict
 from .keyboards import main_keyboard as main_keyboard_dict
 from .keyboards import stations_keyboard as stations_keyboard_dict
 from .keyboards import targets_keyboard as targets_keyboard_dict
@@ -64,13 +66,21 @@ def targets_keyboard(st: dict) -> InlineKeyboardMarkup:
 
 
 def stations_keyboard(
-    st: dict, page: int = 0, *, health: dict | None = None
+    st: dict, page: int = 0, *, health: dict | None = None, favorites: set[str] | None = None
 ) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup.model_validate(
         stations_keyboard_dict(
-            page=page, current_source=st.get("source", ""), health=health
+            page=page, current_source=st.get("source", ""), health=health, favorites=favorites
         )
     )
+
+
+def favorites_keyboard(ids: list[str]) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup.model_validate(favorites_keyboard_dict(ids))
+
+
+def favorites_empty_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup.model_validate(favorites_empty_keyboard_dict())
 
 
 async def _edit_or_answer(message: Message, text: str, reply_markup: InlineKeyboardMarkup | None = None) -> None:
@@ -288,11 +298,12 @@ async def cb_stop_one(cb: CallbackQuery, controller: Controller) -> None:
 async def cb_stations_open(cb: CallbackQuery, controller: Controller) -> None:
     st = await controller.status()
     health = await fetch_station_health(controller)
+    favs = await _favorites_safe(controller)
     if cb.message:
         await _edit_or_answer(
             cb.message,
             stations_picker_text(st.get("source", ""), 0),
-            stations_keyboard(st, 0, health=health),
+            stations_keyboard(st, 0, health=health, favorites=favs),
         )
     await cb.answer()
 
@@ -304,13 +315,62 @@ async def cb_stations_page(cb: CallbackQuery, controller: Controller) -> None:
         page = 0
     st = await controller.status()
     health = await fetch_station_health(controller)
+    favs = await _favorites_safe(controller)
     if cb.message:
         await _edit_or_answer(
             cb.message,
             stations_picker_text(st.get("source", ""), page),
-            stations_keyboard(st, page, health=health),
+            stations_keyboard(st, page, health=health, favorites=favs),
         )
     await cb.answer()
+
+
+async def cb_favorites_open(cb: CallbackQuery, controller: Controller) -> None:
+    favs = await _favorites_safe(controller)
+    if not favs:
+        if cb.message:
+            await _edit_or_answer(
+                cb.message,
+                "⭐ <b>Избранных пока нет</b>\n\n"
+                "Откройте список станций и нажмите ☆ рядом с названием — "
+                "она появится здесь и вверху общего списка.",
+                favorites_empty_keyboard(),
+            )
+        await cb.answer()
+        return
+    if cb.message:
+        await _edit_or_answer(
+            cb.message,
+            "⭐ <b>Избранные станции</b>\nНажмите станцию — эфир переключится на неё.",
+            favorites_keyboard(favs),
+        )
+    await cb.answer()
+
+
+async def cb_station_favorite(cb: CallbackQuery, controller: Controller) -> None:
+    station_id = (cb.data or "")[4:]
+    if station_id not in STATION_BY_ID:
+        await cb.answer("Неизвестная станция", show_alert=True)
+        return
+    await controller.toggle_favorite(station_id)
+    st = await controller.status()
+    health = await fetch_station_health(controller)
+    favs = await _favorites_safe(controller)
+    if cb.message:
+        await _edit_or_answer(
+            cb.message,
+            stations_picker_text(st.get("source", ""), 0),
+            stations_keyboard(st, 0, health=health, favorites=favs),
+        )
+    star = "★ " if favs and station_id in favs else "☆ "
+    await cb.answer(f"{star}{STATION_BY_ID[station_id].title[:40]}")
+
+
+async def _favorites_safe(controller: Controller) -> set[str]:
+    try:
+        return set(await controller.favorites())
+    except ControllerError:
+        return set()
 
 
 async def cb_station_pick(cb: CallbackQuery, controller: Controller) -> None:
@@ -327,8 +387,13 @@ async def cb_station_pick(cb: CallbackQuery, controller: Controller) -> None:
         await cb.answer("Поток недоступен (последняя проверка). Выберите другую станцию.", show_alert=True)
         return
     status = await controller.set_source(picked.url)
+    favs = await _favorites_safe(controller)
     if cb.message:
-        await _edit_or_answer(cb.message, format_source_picked(station_id, status), main_keyboard())
+        await _edit_or_answer(
+            cb.message,
+            format_source_picked(station_id, status),
+            stations_keyboard(st=status, health=health, favorites=favs),
+        )
     await cb.answer(f"📻 {picked.title[:40]}")
 
 
@@ -392,8 +457,10 @@ def build_dispatcher(controller: Controller) -> Dispatcher:
     router.callback_query.register(cb_targets, F.data == "tg")
     router.callback_query.register(cb_start_stop_all, F.data.in_({"st:all", "sp:all"}))
     router.callback_query.register(cb_stations_open, F.data == "rad")
+    router.callback_query.register(cb_favorites_open, F.data == "r:fv")
     router.callback_query.register(cb_stations_page, F.data.startswith("r:p:"))
     router.callback_query.register(cb_station_pick, F.data.startswith("r:s:"))
+    router.callback_query.register(cb_station_favorite, F.data.startswith("r:f:"))
     router.callback_query.register(cb_start_one, F.data.startswith("st:") & (F.data != "st:all"))
     router.callback_query.register(cb_stop_one, F.data.startswith("sp:") & (F.data != "sp:all"))
 
