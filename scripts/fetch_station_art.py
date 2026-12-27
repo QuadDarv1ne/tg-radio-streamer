@@ -18,6 +18,7 @@ import urllib.request
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from bot.stations import STATIONS, Station  # noqa: E402
+from streamer.proc_util import popen_flags  # noqa: E402
 
 UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -104,7 +105,7 @@ def placeholder(st: Station, dest: str, size: str, ffmpeg: str) -> bool:
         dest,
     ]
     try:
-        subprocess.run(cmd, check=True, timeout=30)
+        subprocess.run(cmd, check=True, timeout=30, **popen_flags())
         return os.path.isfile(dest) and os.path.getsize(dest) > 500
     except (subprocess.CalledProcessError, OSError, subprocess.TimeoutExpired):
         return False
@@ -230,7 +231,7 @@ def normalize(ffmpeg: str, src: str, dest: str, size: str) -> bool:
         dest,
     ]
     try:
-        subprocess.run(cmd, check=True, timeout=120)
+        subprocess.run(cmd, check=True, timeout=120, **popen_flags())
         return os.path.isfile(dest) and os.path.getsize(dest) > 500
     except (subprocess.CalledProcessError, OSError, subprocess.TimeoutExpired):
         return False

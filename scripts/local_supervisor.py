@@ -37,8 +37,11 @@ try:
 except ImportError:  # pragma: no cover
     pass
 
+from bot.config import split_ids  # noqa: E402
 from bot.tg_api_sync import notify_admins  # noqa: E402
 from streamer.log_util import truncate_log_if_large  # noqa: E402
+from streamer.proc_util import creation_flags  # noqa: E402
+from streamer.proc_util import kill_process_tree as _kill_tree  # noqa: E402
 
 from scripts.localtunnel_vercel_watch import (  # noqa: E402
     _pid_alive,
@@ -51,10 +54,6 @@ log = logging.getLogger("supervisor")
 RESTART_BACKOFF_BASE = 5.0
 RESTART_BACKOFF_MAX = 60.0
 STABLE_AFTER_SEC = 300.0
-
-
-def _creation_flags() -> int:
-    return subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0  # type: ignore[attr-defined]
 
 
 class ManagedChild:
@@ -139,7 +138,7 @@ class Supervisor:
                 cwd=str(ROOT),
                 stdout=log_fh,
                 stderr=subprocess.STDOUT,
-                creationflags=_creation_flags(),
+                creationflags=creation_flags(),
                 env=env,
             )
         finally:
@@ -183,7 +182,7 @@ class Supervisor:
         self.alerts.mark(key)
         self.alerts.save()
         bot_token = (os.getenv("TELEGRAM_BOT_TOKEN") or "").strip()
-        admins = {int(x) for x in (os.getenv("ADMIN_IDS") or "").replace(";", ",").split(",") if x.strip().isdigit()}
+        admins = split_ids((os.getenv("ADMIN_IDS") or "").replace(";", ","))
         if not bot_token or not admins:
             log.warning("алерт без Telegram: %s", text)
             return
@@ -273,20 +272,6 @@ class Supervisor:
         for child in (self.worker, self.tunnel):
             if child and child.proc is not None and child.proc.poll() is None:
                 _kill_tree(child.proc.pid)
-
-
-def _kill_tree(pid: int) -> None:
-    if os.name == "nt":
-        subprocess.run(
-            ["taskkill", "/F", "/T", "/PID", str(pid)],
-            capture_output=True,
-            check=False,
-        )
-        return
-    try:
-        os.kill(pid, 15)
-    except OSError:
-        pass
 
 
 def _supervisor_lock_path() -> Path:

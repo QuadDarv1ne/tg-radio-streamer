@@ -31,6 +31,7 @@ from .fs_util import file_mtime
 from .log_util import tail_lines, truncate_log_if_large
 from .metrics import render_prometheus
 from .notify import Notifier
+from .proc_util import kill_process_tree, kill_process_tree_async, popen_flags
 from .station_art import probe_image_size_cached, resolve_video_cover
 from .targets import Target, TargetStore, parse_seed
 from .version import __version__
@@ -50,22 +51,6 @@ def rtmp_publisher_match_key(url: str) -> str:
     return m.group(1) if m else ""
 
 
-def kill_process_tree(pid: int) -> None:
-    if pid <= 0:
-        return
-    if os.name == "nt":
-        subprocess.run(
-            ["taskkill", "/F", "/T", "/PID", str(pid)],
-            capture_output=True,
-            check=False,
-        )
-        return
-    try:
-        os.kill(pid, 15)
-    except OSError:
-        pass
-
-
 def kill_orphan_ffmpeg_publishers(rtmp_url: str) -> int:
     """Снять «зомби»-ffmpeg после scoop-shim: воркер видит exit, процесс ещё стримит."""
     if os.name != "nt":
@@ -83,6 +68,7 @@ def kill_orphan_ffmpeg_publishers(rtmp_url: str) -> int:
         capture_output=True,
         text=True,
         check=False,
+        **popen_flags(),
     )
     killed = 0
     for line in out.stdout.splitlines():
@@ -144,6 +130,9 @@ class FFmpegProcess:
                 *self.args,
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=self._log_fh,
+                # Windows: ffmpeg — консольное приложение, без флага каждый
+                # спавн/рестарт открывает лишнее окно терминала
+                **popen_flags(),
             )
         except BaseException:
             # не оставляем дескриптор открытым, если процесс не стартовал
@@ -207,7 +196,8 @@ class FFmpegProcess:
             self.proc.kill()
             await self.proc.wait()
         if self.spawn_pid:
-            kill_process_tree(self.spawn_pid)
+            # taskkill до секунды — не блокируем loop, который ждёт uvicorn/watchdog
+            await kill_process_tree_async(self.spawn_pid)
         log.info("[%s] ffmpeg остановлен", self.name)
 
     async def release(self) -> None:
@@ -328,6 +318,38 @@ class StreamerWorker:
             "video_encoder": self.cfg.video_encoder,
         }
 
+    async def _ffmpeg_encode_kwargs_async(self) -> dict[str, Any]:
+        """Синхронный вариант с ffprobe/сканом обложек вне event loop.
+
+        probe_image_size_cached при промахе кэша зовёт ffprobe (до 10 с),
+        а resolve_video_cover сканирует art/ и каталог станций — спавн из
+        watchdog/control API не должен подвешивать uvicorn на это время.
+        """
+        video_mode, video_image, _cover_id = await asyncio.to_thread(self._resolved_cover)
+        prescaled = False
+        if video_mode == "image" and video_image:
+            wh = await asyncio.to_thread(
+                probe_image_size_cached,
+                self.cfg.ffmpeg_bin,
+                video_image,
+                self._image_size_cache,
+            )
+            if wh:
+                vw, vh = (int(x) for x in self.cfg.video_size.lower().split("x", 1))
+                prescaled = wh == (vw, vh)
+        return {
+            "source_url": self.source,
+            "video_mode": video_mode,
+            "video_image": video_image,
+            "video_image_prescaled": prescaled,
+            "video_size": self.cfg.video_size,
+            "video_fps": self.cfg.video_fps,
+            "video_bitrate": self.cfg.video_bitrate,
+            "audio_aac_bitrate": self.cfg.audio_aac_bitrate,
+            "ffmpeg_threads": self.cfg.ffmpeg_threads,
+            "video_encoder": self.cfg.video_encoder,
+        }
+
     async def _dissolve_fanout(self) -> None:
         if not self._fanout_names:
             return
@@ -405,7 +427,7 @@ class StreamerWorker:
         truncate_log_if_large(log_path, self.cfg.log_max_mb * 1024 * 1024)
         args = [
             self.cfg.ffmpeg_bin,
-            *build_args(**self._ffmpeg_encode_kwargs(), tee_urls=urls),
+            *build_args(**(await self._ffmpeg_encode_kwargs_async()), tee_urls=urls),
         ]
         proc = FFmpegProcess("fanout", args, log_path)
         try:
@@ -540,7 +562,7 @@ class StreamerWorker:
             if old.is_running():
                 await old.stop()
             elif getattr(old, "spawn_pid", None):
-                kill_process_tree(old.spawn_pid)
+                await kill_process_tree_async(old.spawn_pid)
             await old.release()
         # ротация: разросшийся лог прошлой сессии обрезаем до хвоста (LOG_MAX_MB)
         truncate_log_if_large(
@@ -560,7 +582,7 @@ class StreamerWorker:
             await self._stop_all_stream_procs()
         args = [
             self.cfg.ffmpeg_bin,
-            *build_args(**self._ffmpeg_encode_kwargs(), target_url=target.url),
+            *build_args(**(await self._ffmpeg_encode_kwargs_async()), target_url=target.url),
         ]
         proc = FFmpegProcess(
             target.name,

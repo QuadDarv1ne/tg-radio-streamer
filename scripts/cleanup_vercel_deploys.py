@@ -12,8 +12,14 @@
 from __future__ import annotations
 
 import argparse
+import os
 import subprocess
+import sys
 from typing import Any
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from streamer.proc_util import popen_flags  # noqa: E402
 
 
 def _vercel() -> str:
@@ -35,6 +41,7 @@ def list_deployments(cwd: str) -> list[dict[str, Any]]:
         encoding="utf-8",
         errors="replace",
         shell=False,
+        **popen_flags(),
     )
     out = (proc.stdout or "").strip()
     if proc.returncode != 0 or not out.startswith("{"):
@@ -78,7 +85,8 @@ def remove_deployments(ids: list[str], cwd: str) -> int:
     for did in ids:
         cmd = [vercel, "remove", did, "--safe", "--confirm-name", did]
         proc = subprocess.run(
-            cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", shell=False
+            cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", shell=False,
+            **popen_flags(),
         )
         out = (proc.stdout or "") + (proc.stderr or "")
         if proc.returncode == 0:

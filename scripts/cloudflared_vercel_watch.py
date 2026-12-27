@@ -31,7 +31,10 @@ try:
 except ImportError:
     pass
 
+from streamer.proc_util import popen_flags  # noqa: E402
+
 from scripts.localtunnel_vercel_watch import (  # noqa: E402
+    _start_stdout_drain,
     acquire_watch_lock,
     local_worker_ok,
     publish_url,
@@ -67,6 +70,7 @@ def start_cloudflared(port: int) -> tuple[subprocess.Popen[str], bool]:
             text=True,
             bufsize=1,
             env=env,
+            **popen_flags(),
         )
         return proc, True
     proc = subprocess.Popen(
@@ -76,6 +80,7 @@ def start_cloudflared(port: int) -> tuple[subprocess.Popen[str], bool]:
         stderr=subprocess.STDOUT,
         text=True,
         bufsize=1,
+        **popen_flags(),
     )
     return proc, False
 
@@ -108,6 +113,7 @@ def run_session(
 ) -> tuple[str, str]:
     print(f"Запуск cloudflared → 127.0.0.1:{port}")
     proc, named = start_cloudflared(port)
+    drain_stop = None
     try:
         if named:
             url = (os.getenv("CONTROL_URL") or "").strip().rstrip("/")
@@ -122,6 +128,9 @@ def run_session(
             print(f"\n→ Quick Tunnel: {url}\n")
         print("  ждём доступность /health через туннель…", flush=True)
         wait_tunnel_ready(url)
+        # после чтения URL stdout больше никто не читает: без draining-потока
+        # PIPE заполняется и cloudflared блокируется (туннель «умирает» молча)
+        drain_stop = _start_stdout_drain(proc)
         published = publish_url(
             url,
             last_published=last_published,
@@ -136,6 +145,8 @@ def run_session(
         print(reason)
         return published, reason
     finally:
+        if drain_stop is not None:
+            drain_stop.set()
         if proc.poll() is None:
             proc.terminate()
             try:

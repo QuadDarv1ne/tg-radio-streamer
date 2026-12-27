@@ -176,8 +176,13 @@ def test_probe_image_size_cached_by_mtime(tmp_path) -> None:
         second = probe_image_size_cached("ffmpeg", str(img), cache)
     assert first == second == (640, 360)
     assert run_mock.call_count == 1  # второй раз из кэша
-    # mtime изменился — ffprobe снова зовётся
+    # mtime изменился — ffprobe снова зовётся. write_bytes может уложиться
+    # в разрешение таймера FS (mtime не изменится) — форсируем utime (+1 мс)
     img.write_bytes(b"yy")
+    import os as os_mod
+
+    stat_ns = img.stat().st_mtime_ns
+    os_mod.utime(img, ns=(stat_ns + 1_000_000, stat_ns + 1_000_000))
     with patch("streamer.station_art.subprocess.run", return_value=fake) as run_mock:
         probe_image_size_cached("ffmpeg", str(img), cache)
         assert run_mock.call_count == 1
@@ -211,6 +216,54 @@ def test_ensure_source_available_async_exists_and_uses_thread(monkeypatch, tmp_p
         await worker._ensure_source_available_async()
 
     asyncio.run(_run())  # не должно падать
+
+
+# ---------- асинхронность: kill и encode kwargs вне event loop ----------
+
+
+def test_kill_process_tree_async_runs_off_loop() -> None:
+    """kill_process_tree_async завершается и не блокирует loop (to_thread)."""
+    from streamer.proc_util import kill_process_tree_async
+
+    async def _run() -> None:
+        await kill_process_tree_async(0)  # pid<=0 — no-op, но путь через to_thread тот же
+
+    asyncio.run(_run())  # не должно падать
+
+
+def test_spawn_uses_async_encode_kwargs(tmp_path, monkeypatch) -> None:
+    """Спавн цели вызывает асинхронный вариант encode-kwargs (ffprobe вне loop)."""
+    from tests.test_streamer import FakeProc
+
+    monkeypatch.setattr(worker_mod, "FFmpegProcess", FakeProc)
+    monkeypatch.setattr(worker_mod, "probe_radio_url", lambda url, **kw: (True, "audio/aac"))
+    worker = _make_worker(tmp_path, auto_start=False)
+    worker.store.upsert("tg", "rtmps://x/y:KEY", enabled=True)
+    target = worker.store.get("tg")
+    assert target is not None
+
+    async def _run() -> None:
+        await worker._spawn(target)
+
+    asyncio.run(_run())
+    # цель заспавнена, kwargs получены (FakeProc аргументы не проверяет)
+    assert "tg" in worker.processes
+
+
+def test_encode_kwargs_async_matches_sync(tmp_path, monkeypatch) -> None:
+    """Асинхронный вариант возвращает те же поля, что и синхронный."""
+    from tests.test_streamer import FakeProc
+
+    monkeypatch.setattr(worker_mod, "FFmpegProcess", FakeProc)
+    monkeypatch.setattr(worker_mod, "probe_radio_url", lambda url, **kw: (True, "audio/aac"))
+    worker = _make_worker(tmp_path, auto_start=False)
+    sync_kwargs = worker._ffmpeg_encode_kwargs()
+
+    async def _run() -> dict:
+        return await worker._ffmpeg_encode_kwargs_async()
+
+    async_kwargs = asyncio.run(_run())
+    assert sync_kwargs == async_kwargs
 
 
 def test_worker_config_log_max_mb_in_dataclass() -> None:

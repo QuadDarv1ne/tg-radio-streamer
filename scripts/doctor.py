@@ -29,6 +29,7 @@ except ImportError:
 from bot.config import split_ids  # noqa: E402
 from bot.stations import STATIONS  # noqa: E402
 from bot.worker_monitor import fetch_worker_json, probe_worker  # noqa: E402
+from streamer.proc_util import popen_flags  # noqa: E402
 from streamer.station_art import art_file_path  # noqa: E402
 from streamer.version import __version__  # noqa: E402
 
@@ -78,6 +79,7 @@ def _check_ffmpeg(bin_name: str) -> tuple[bool, str]:
             text=True,
             timeout=10,
             check=False,
+            **popen_flags(),
         )
         if out.returncode == 0:
             lines = (out.stdout or "").splitlines()

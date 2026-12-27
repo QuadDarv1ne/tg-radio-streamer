@@ -8,6 +8,8 @@ import time
 
 from bot.stations import station_for_source
 
+from .proc_util import popen_flags
+
 # art_file_path пробует 4 расширения os.path.isfile на каждый вызов, а его дергают
 # /status и спавны. Кэш негативных результатов: файл появляется только через
 # /source + fetch_station_art, поэтому короткий TTL безопасен.
@@ -46,6 +48,7 @@ def probe_image_size(ffmpeg_bin: str, path: str) -> tuple[int, int] | None:
             text=True,
             timeout=10,
             check=False,
+            **popen_flags(),
         )
     except (OSError, subprocess.TimeoutExpired):
         return None

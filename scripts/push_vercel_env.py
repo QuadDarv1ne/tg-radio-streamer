@@ -17,6 +17,8 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
+from streamer.proc_util import popen_flags  # noqa: E402
+
 try:
     from dotenv import load_dotenv
 
@@ -53,6 +55,7 @@ def set_vercel_env(name: str, value: str, *, dry_run: bool) -> None:
         [vercel, "env", "add", name, "production", "--value", value, "--yes", "--force", "--sensitive"],
         cwd=ROOT,
         capture_output=True,
+        **popen_flags(),
     )
     if proc.returncode != 0:
         err = (proc.stderr or proc.stdout or b"").decode("utf-8", errors="replace")
@@ -61,6 +64,7 @@ def set_vercel_env(name: str, value: str, *, dry_run: bool) -> None:
                 [vercel, "env", "rm", name, "production", "--yes"],
                 cwd=ROOT,
                 capture_output=True,
+                **popen_flags(),
             )
             if proc2.returncode != 0:
                 raise SystemExit(f"не удалось удалить старый {name}: {proc2.stderr!r}")
@@ -68,6 +72,7 @@ def set_vercel_env(name: str, value: str, *, dry_run: bool) -> None:
                 [vercel, "env", "add", name, "production", "--value", value, "--yes", "--force", "--sensitive"],
                 cwd=ROOT,
                 capture_output=True,
+                **popen_flags(),
             )
         if proc.returncode != 0:
             raise SystemExit(f"vercel env add {name} failed:\n{proc.stderr.decode()}")
@@ -92,7 +97,7 @@ def push_control_url(
         return
     print("\nЗапуск production deploy...")
     vercel = _vercel()
-    proc = subprocess.run([vercel, "--prod", "--yes"], cwd=ROOT)
+    proc = subprocess.run([vercel, "--prod", "--yes"], cwd=ROOT, **popen_flags())
     if proc.returncode != 0:
         raise SystemExit(proc.returncode)
 

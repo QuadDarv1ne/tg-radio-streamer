@@ -33,6 +33,10 @@ except Exception:  # noqa: BLE001
     pass
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+from streamer.proc_util import popen_flags  # noqa: E402
+
 OUT_DIR = os.path.join(ROOT, "assets", "station_art")
 REPORT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "report.txt")
 
@@ -153,7 +157,7 @@ def image_dims(ffprobe: str, path: str) -> tuple[int, int] | None:
         r = subprocess.run(
             [ffprobe, "-v", "error", "-select_streams", "v:0",
              "-show_entries", "stream=width,height", "-of", "csv=p=0", path],
-            capture_output=True, text=True, timeout=20, check=False,
+            capture_output=True, text=True, timeout=20, check=False, **popen_flags(),
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -216,7 +220,7 @@ def normalize(ffmpeg: str, src: str, dest: str, size: str) -> bool:
         subprocess.run(
             [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", src,
              "-filter_complex", fc, "-frames:v", "1", "-q:v", "2", "-update", "1", dest],
-            check=True, timeout=120,
+            check=True, timeout=120, **popen_flags(),
         )
         return os.path.isfile(dest) and os.path.getsize(dest) > 500
     except (subprocess.CalledProcessError, OSError, subprocess.TimeoutExpired):

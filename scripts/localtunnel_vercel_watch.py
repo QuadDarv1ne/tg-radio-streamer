@@ -41,6 +41,7 @@ except ImportError:
     pass
 
 from bot.control_http import control_request_headers  # noqa: E402
+from streamer.proc_util import popen_flags  # noqa: E402
 
 from scripts.dotenv_util import update_dotenv_key  # noqa: E402
 
@@ -108,6 +109,8 @@ def start_localtunnel(port: int) -> subprocess.Popen[str]:
         stderr=subprocess.STDOUT,
         text=True,
         bufsize=1,
+        # npx/.cmd на Windows — консольное приложение: без флага мигает окно
+        **popen_flags(),
     )
 
 
@@ -333,6 +336,7 @@ def _pid_alive(pid: int) -> bool:
             capture_output=True,
             text=True,
             check=False,
+            **popen_flags(),
         )
         return str(pid) in (r.stdout or "")
     try:
