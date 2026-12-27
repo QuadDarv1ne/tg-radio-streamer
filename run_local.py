@@ -36,12 +36,17 @@ async def main() -> None:
 
     install_windows_proactor_exception_handler(asyncio.get_running_loop())
     worker = StreamerWorker(WorkerConfig())
-    await worker.notifier.probe_admins()
+    await worker._ensure_source_available_async()
+    # probe_admins тянет сеть — не блокируем autostart стримов
     await worker.autostart()
 
     bot = Bot(bcfg.bot_token, default=DefaultBotProperties(parse_mode="HTML"))
     dp = build_dispatcher(LocalController(worker))
-    await register_bot_menu(bot)
+    try:
+        await register_bot_menu(bot)
+        await worker.notifier.probe_admins()
+    except Exception as exc:
+        log.warning("Telegram недоступен (%s) — бот не сможет писать в чат", exc)
 
     logging.info("Бот запущен (long polling). Ctrl+C — остановка бота и стримов.")
     watchdog_task = asyncio.create_task(worker.watchdog())

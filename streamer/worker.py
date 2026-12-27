@@ -232,7 +232,8 @@ class StreamerWorker:
         self.processes: dict[str, FFmpegProcess] = {}
         self.notifier = Notifier(cfg.bot_token, cfg.admin_ids)
         self.source = self._load_source() or cfg.radio_url
-        self._ensure_source_available()
+        # сеть из конструктора убрана: probe_radio_url блокирует до 36 с,
+        # проверка источника идёт в run_worker/run_local после старта loop
         self._started_at = time.monotonic()
         self._last_spawn: dict[str, float] = {}
         self._backoff: dict[str, float] = {}
@@ -1111,7 +1112,10 @@ async def run_worker(cfg: WorkerConfig, host: str | None = None, port: int | Non
     """Точка входа: autostart + watchdog + HTTP API."""
     install_windows_proactor_exception_handler(asyncio.get_running_loop())
     worker = StreamerWorker(cfg)
-    await worker.notifier.probe_admins()
+    # probe_admins тянет сеть (getMe/сообщения) — HTTP API должен подняться раньше,
+    # чтобы бот/супервайзер не ждали; сбой проверки не мешает стриму.
+    admin_probe = asyncio.create_task(worker.notifier.probe_admins())
+    await worker._ensure_source_available_async()
     await worker.autostart()
     server = uvicorn.Server(
         uvicorn.Config(
@@ -1125,6 +1129,10 @@ async def run_worker(cfg: WorkerConfig, host: str | None = None, port: int | Non
     watchdog_task = asyncio.create_task(worker.watchdog())
     data_watch_task = asyncio.create_task(worker.watch_data_files())
     probe_task = asyncio.create_task(worker.watch_station_probe())
+    try:
+        await admin_probe
+    except Exception:
+        log.warning("probe_admins не удался (без сети бот-уведомления недоступны)")
     try:
         await server.serve()
     finally:
