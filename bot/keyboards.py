@@ -22,7 +22,7 @@ def main_keyboard() -> dict[str, Any]:
     return {
         "inline_keyboard": [
             [_btn("▶️ Запустить всё", "st:all"), _btn("⏹️ Остановить всё", "sp:all")],
-            [_btn("📊 Статус", "stat"), _btn("🎯 Цели", "tg")],
+            [_btn("📊 Статус", "stat"), _btn("📡 Цели", "tg")],
             [_btn("📈 Сводка", "sum"), _btn("⚙️ Настройки", "tst")],
             [_btn("📻 Радиостанции", "rad"), _btn("🔄 С диска", "rld")],
         ]
@@ -104,7 +104,7 @@ def target_settings_keyboard(targets: list[dict[str, Any]]) -> dict[str, Any]:
     for t in targets:
         preset = get_preset(str(t.get("preset", "")))
         extra = f" ({preset.emoji}{preset.title})" if t.get("preset") else ""
-        row.append(_btn(f"🎯 {t['name']}{extra}", f"ts:{t['name']}"))
+        row.append(_btn(f"📡 {t['name']}{extra}", f"ts:{t['name']}"))
         if len(row) >= 2:
             rows.append(row)
             row = []
