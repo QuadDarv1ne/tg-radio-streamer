@@ -1,4 +1,5 @@
 """Хранилище целей стрима (targets.json) — переживает перезапуски воркера."""
+
 from __future__ import annotations
 
 import json
@@ -11,6 +12,10 @@ class Target:
     name: str
     url: str
     enabled: bool = True
+    # Пресет качества видео (streamer.presets.VIDEO_PRESETS); "" — глобальные настройки .env.
+    preset: str = ""
+    # Отдельный источник радио для этой цели (http(s)); "" — общий источник воркера.
+    source: str = ""
 
 
 def parse_seed(raw: str) -> list[tuple[str, str]]:
@@ -58,7 +63,10 @@ class TargetStore:
         try:
             with open(tmp, "w", encoding="utf-8") as fh:
                 json.dump(
-                    {t.name: {"url": t.url, "enabled": t.enabled} for t in self._targets.values()},
+                    {
+                        t.name: {"url": t.url, "enabled": t.enabled, "preset": t.preset, "source": t.source}
+                        for t in self._targets.values()
+                    },
                     fh,
                     ensure_ascii=False,
                     indent=2,
@@ -81,8 +89,31 @@ class TargetStore:
         return self._targets.get(name)
 
     def upsert(self, name: str, url: str, enabled: bool = True) -> Target:
-        target = Target(name=name, url=url, enabled=enabled)
+        existed = self._targets.get(name)
+        target = Target(
+            name=name,
+            url=url,
+            enabled=enabled,
+            preset=existed.preset if existed else "",
+            source=existed.source if existed else "",
+        )
         self._targets[name] = target
+        self.save()
+        return target
+
+    def set_preset(self, name: str, preset: str) -> Target | None:
+        target = self._targets.get(name)
+        if target is None:
+            return None
+        target.preset = preset
+        self.save()
+        return target
+
+    def set_source_for(self, name: str, source: str) -> Target | None:
+        target = self._targets.get(name)
+        if target is None:
+            return None
+        target.source = source
         self.save()
         return target
 

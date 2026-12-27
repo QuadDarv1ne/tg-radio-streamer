@@ -1,4 +1,5 @@
 """Хендлеры бота: команды и инлайн-кнопки (aiogram 3)."""
+
 from __future__ import annotations
 
 import logging
@@ -23,6 +24,9 @@ from .favorites_kb import favorites_empty_keyboard as favorites_empty_keyboard_d
 from .favorites_kb import favorites_keyboard as favorites_keyboard_dict
 from .keyboards import main_keyboard as main_keyboard_dict
 from .keyboards import stations_keyboard as stations_keyboard_dict
+from .keyboards import target_preset_keyboard as target_preset_keyboard_dict
+from .keyboards import target_settings_keyboard as target_settings_keyboard_dict
+from .keyboards import target_source_keyboard as target_source_keyboard_dict
 from .keyboards import targets_keyboard as targets_keyboard_dict
 from .log_format import format_target_log
 from .menu import BOT_MENU
@@ -32,6 +36,7 @@ from .station_health import station_visible_in_catalog
 from .station_select import format_set_source_reply, format_source_picked, source_url_for_arg, stations_picker_text
 from .stations import STATION_BY_ID
 from .status_format import format_status
+from .target_settings import format_target_settings
 from .text_commands import HELP_TEXT
 from .validation import check_name, check_rtmp
 
@@ -65,13 +70,38 @@ def targets_keyboard(st: dict) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup.model_validate(targets_keyboard_dict(st))
 
 
+def target_settings_keyboard(st: dict) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup.model_validate(target_settings_keyboard_dict(st.get("targets", [])))
+
+
+def target_preset_keyboard(name: str, preset_id: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup.model_validate(target_preset_keyboard_dict(name, preset_id))
+
+
+def target_source_keyboard(
+    name: str,
+    *,
+    page: int = 0,
+    current_source: str = "",
+    target_source: str = "",
+    health: dict | None = None,
+) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup.model_validate(
+        target_source_keyboard_dict(
+            name,
+            page=page,
+            current_source=current_source,
+            target_source=target_source,
+            health=health,
+        )
+    )
+
+
 def stations_keyboard(
     st: dict, page: int = 0, *, health: dict | None = None, favorites: set[str] | None = None
 ) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup.model_validate(
-        stations_keyboard_dict(
-            page=page, current_source=st.get("source", ""), health=health, favorites=favorites
-        )
+        stations_keyboard_dict(page=page, current_source=st.get("source", ""), health=health, favorites=favorites)
     )
 
 
@@ -295,6 +325,193 @@ async def cb_stop_one(cb: CallbackQuery, controller: Controller) -> None:
     await cb.answer(f"Останавливаю {name}…")
 
 
+# ---------- настройки цели: пресет качества + свой источник ----------
+
+
+def _find_target(st: dict, name: str) -> dict | None:
+    for t in st.get("targets", []):
+        if t.get("name") == name:
+            return t
+    return None
+
+
+async def cb_target_settings_open(cb: CallbackQuery, controller: Controller) -> None:
+    """⚙️ Настройки: список целей с их пресетами (tst)."""
+    st = await controller.status()
+    targets = st.get("targets", [])
+    if not targets:
+        await cb.answer("Целей нет — добавьте /add", show_alert=True)
+        return
+    if cb.message:
+        await _edit_or_answer(cb.message, "⚙️ <b>Настройки целей</b>\nВыберите цель:", target_settings_keyboard(st))
+    await cb.answer()
+
+
+async def cb_target_settings(cb: CallbackQuery, controller: Controller) -> None:
+    """Экран одной цели: пресет + источник (ts:<имя>)."""
+    name = (cb.data or "")[3:]
+    check_name(name)
+    st = await controller.status()
+    t = _find_target(st, name)
+    if t is None:
+        await cb.answer("Цель не найдена", show_alert=True)
+        return
+    if cb.message:
+        await _edit_or_answer(
+            cb.message,
+            format_target_settings(t, str(st.get("source", ""))),
+            _target_settings_menu(name, t),
+        )
+    await cb.answer()
+
+
+def _target_settings_menu(name: str, t: dict) -> InlineKeyboardMarkup:
+    """Кнопки экрана цели: пресет + источник + страница станции."""
+    from aiogram.types import InlineKeyboardButton
+
+    rows = [
+        [InlineKeyboardButton(text="🎚 Качество видео", callback_data=f"tp:{name}:")],
+    ]
+    if t.get("source"):
+        rows.append([InlineKeyboardButton(text="📻 Своя станция (страница 1)", callback_data=f"tsrc:{name}:0")])
+        rows.append([InlineKeyboardButton(text="↩️ Общий источник воркера", callback_data=f"trp:{name}")])
+    else:
+        rows.append([InlineKeyboardButton(text="📻 Своя станция", callback_data=f"tsrc:{name}:0")])
+    rows.append(
+        [
+            InlineKeyboardButton(text="⬅️ Все цели", callback_data="tst"),
+            InlineKeyboardButton(text="🏠 Меню", callback_data="stat"),
+        ]
+    )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+async def cb_target_preset_menu(cb: CallbackQuery, controller: Controller) -> None:
+    """Меню выбора пресета (tp:<имя>: без id)."""
+    name = (cb.data or "tp:")[3:].rstrip(":")
+    check_name(name)
+    st = await controller.status()
+    t = _find_target(st, name)
+    current = str(t.get("preset", "")) if t else ""
+    if cb.message:
+        await _edit_or_answer(
+            cb.message,
+            f"🎚 <b>Качество видео цели {name}</b>\nТекущий: {current or 'как в .env'}\n\nВыберите пресет:",
+            target_preset_keyboard(name, current),
+        )
+    await cb.answer()
+
+
+async def cb_target_preset_apply(cb: CallbackQuery, controller: Controller) -> None:
+    """Применить пресет: tp:<имя>:<preset>."""
+    parts = (cb.data or "").split(":", 2)
+    if len(parts) != 3:
+        await cb.answer("Некорректные данные кнопки", show_alert=True)
+        return
+    name, preset_id = parts[1], parts[2]
+    check_name(name)
+    try:
+        st = await controller.set_target_preset(name, preset_id)
+    except ControllerError as exc:
+        await cb.answer(str(exc)[:200], show_alert=True)
+        return
+    t = _find_target(st, name)
+    if cb.message:
+        if t is not None:
+            await _edit_or_answer(
+                cb.message, format_target_settings(t, str(st.get("source", ""))), _target_settings_menu(name, t)
+            )
+        else:
+            await _edit_or_answer(cb.message, format_status(st), main_keyboard())
+    from .presets import get_preset
+
+    await cb.answer(f"{get_preset(preset_id).emoji} Пресет {get_preset(preset_id).title}")
+
+
+async def cb_target_source_page(cb: CallbackQuery, controller: Controller) -> None:
+    """Выбор станции для цели: tsrc:<имя>:<страница>."""
+    parts = (cb.data or "").split(":")
+    if len(parts) != 3:
+        await cb.answer("Некорректные данные кнопки", show_alert=True)
+        return
+    name, page_raw = parts[1], parts[2]
+    check_name(name)
+    try:
+        page = int(page_raw)
+    except ValueError:
+        page = 0
+    st = await controller.status()
+    t = _find_target(st, name)
+    if t is None:
+        await cb.answer("Цель не найдена", show_alert=True)
+        return
+    health = await fetch_station_health(controller)
+    if cb.message:
+        await _edit_or_answer(
+            cb.message,
+            f"📻 <b>Своя станция цели {name}</b>\nНажмите станцию — эфир цели переключится на неё.",
+            target_source_keyboard(
+                name,
+                page=page,
+                current_source=str(st.get("source", "")),
+                target_source=str(t.get("source", "")),
+                health=health,
+            ),
+        )
+    await cb.answer()
+
+
+async def cb_target_source_apply(cb: CallbackQuery, controller: Controller) -> None:
+    """Применить станцию цели: tr:<имя>:<station_id>."""
+    parts = (cb.data or "").split(":", 2)
+    if len(parts) != 3:
+        await cb.answer("Некорректные данные кнопки", show_alert=True)
+        return
+    name, station_id = parts[1], parts[2]
+    check_name(name)
+    if station_id not in STATION_BY_ID:
+        await cb.answer("Неизвестная станция", show_alert=True)
+        return
+    picked = STATION_BY_ID[station_id]
+    if not picked.catalog:
+        await cb.answer("Станция временно недоступна в каталоге", show_alert=True)
+        return
+    try:
+        st = await controller.set_target_source(name, station_id)
+    except ControllerError as exc:
+        await cb.answer(str(exc)[:200], show_alert=True)
+        return
+    t = _find_target(st, name)
+    if cb.message:
+        if t is not None:
+            await _edit_or_answer(
+                cb.message, format_target_settings(t, str(st.get("source", ""))), _target_settings_menu(name, t)
+            )
+        else:
+            await _edit_or_answer(cb.message, format_status(st), main_keyboard())
+    await cb.answer(f"📻 {picked.title[:40]}")
+
+
+async def cb_target_source_reset(cb: CallbackQuery, controller: Controller) -> None:
+    """Вернуть цели общий источник воркера: trp:<имя>."""
+    name = (cb.data or "")[4:]
+    check_name(name)
+    try:
+        st = await controller.set_target_source(name, "")
+    except ControllerError as exc:
+        await cb.answer(str(exc)[:200], show_alert=True)
+        return
+    t = _find_target(st, name)
+    if cb.message:
+        if t is not None:
+            await _edit_or_answer(
+                cb.message, format_target_settings(t, str(st.get("source", ""))), _target_settings_menu(name, t)
+            )
+        else:
+            await _edit_or_answer(cb.message, format_status(st), main_keyboard())
+    await cb.answer("↩️ Общий источник")
+
+
 async def cb_stations_open(cb: CallbackQuery, controller: Controller) -> None:
     st = await controller.status()
     health = await fetch_station_health(controller)
@@ -461,6 +678,14 @@ def build_dispatcher(controller: Controller) -> Dispatcher:
     router.callback_query.register(cb_stations_page, F.data.startswith("r:p:"))
     router.callback_query.register(cb_station_pick, F.data.startswith("r:s:"))
     router.callback_query.register(cb_station_favorite, F.data.startswith("r:f:"))
+    # настройки цели: точные/длинные префиксы раньше коротких
+    router.callback_query.register(cb_target_settings_open, F.data == "tst")
+    router.callback_query.register(cb_target_preset_menu, F.data == "tp:")
+    router.callback_query.register(cb_target_source_page, F.data.startswith("tsrc:"))
+    router.callback_query.register(cb_target_source_apply, F.data.startswith("tr:"))
+    router.callback_query.register(cb_target_source_reset, F.data.startswith("trp:"))
+    router.callback_query.register(cb_target_preset_apply, F.data.startswith("tp:"))
+    router.callback_query.register(cb_target_settings, F.data.startswith("ts:"))
     router.callback_query.register(cb_start_one, F.data.startswith("st:") & (F.data != "st:all"))
     router.callback_query.register(cb_stop_one, F.data.startswith("sp:") & (F.data != "sp:all"))
 

@@ -1,16 +1,24 @@
 """Обработка callback_data инлайн-кнопок (синхронно, для Netlify)."""
+
 from __future__ import annotations
 
 from .catalog_health import sync_station_health
 from .control_sync import ControlSyncError, SyncRemoteController
 from .favorites_kb import favorites_empty_keyboard, favorites_keyboard
-from .keyboards import main_keyboard, stations_keyboard, targets_keyboard
+from .keyboards import (
+    main_keyboard,
+    stations_keyboard,
+    target_settings_keyboard,
+    target_source_keyboard,
+    targets_keyboard,
+)
 from .metrics_format import format_metrics_summary
 from .reply import BotReply
 from .station_health import station_visible_in_catalog
 from .station_select import format_source_picked, stations_picker_text
 from .stations import STATION_BY_ID
 from .status_format import format_status
+from .target_settings import format_preset_applied, format_target_settings, format_target_source_applied
 from .text_commands import require_controller
 from .validation import check_name
 
@@ -49,6 +57,85 @@ def handle_callback(data: str, ctrl: SyncRemoteController | None) -> BotReply:
     if data == "tg":
         st = _status_dict(ctrl)
         return BotReply(format_status(st), targets_keyboard(st))
+    if data == "tst":
+        st = _status_dict(ctrl)
+        targets = st.get("targets", [])
+        if not targets:
+            raise ControlSyncError("Целей нет — добавьте /add имя rtmps://…")
+        return BotReply("⚙️ <b>Настройки целей</b>\nВыберите цель:", target_settings_keyboard(targets))
+    if data.startswith("ts:"):
+        name = data[3:]
+        check_name(name)
+        st = _status_dict(ctrl)
+        t = _find_target(st, name)
+        if t is None:
+            raise ControlSyncError(f"Цель «{name}» не найдена")
+        return BotReply(format_target_settings(t, str(st.get("source", ""))), _target_settings_menu(name, t))
+    if data == "tp:":
+        raise ControlSyncError("Некорректные данные кнопки пресета")
+    if data.startswith("tp:"):
+        parts = data.split(":", 2)
+        if len(parts) != 3:
+            raise ControlSyncError("Некорректные данные кнопки пресета")
+        name, preset_id = parts[1], parts[2]
+        check_name(name)
+        c = require_controller(ctrl)
+        st = c.set_target_preset(name, preset_id)
+        t = _find_target(st, name)
+        if t is not None:
+            return BotReply(format_target_settings(t, str(st.get("source", ""))), _target_settings_menu(name, t))
+        return BotReply(format_preset_applied(name, preset_id, st), main_keyboard())
+    if data.startswith("tsrc:"):
+        parts = data.split(":")
+        if len(parts) != 3:
+            raise ControlSyncError("Некорректные данные кнопки станции")
+        name, page_raw = parts[1], parts[2]
+        check_name(name)
+        try:
+            page = int(page_raw)
+        except ValueError as e:
+            raise ControlSyncError("Некорректная страница списка станций") from e
+        st = _status_dict(ctrl)
+        t = _find_target(st, name)
+        if t is None:
+            raise ControlSyncError(f"Цель «{name}» не найдена")
+        health = sync_station_health(ctrl)
+        return BotReply(
+            f"📻 <b>Своя станция цели {name}</b>\nНажмите станцию — эфир цели переключится на неё.",
+            target_source_keyboard(
+                name,
+                page=page,
+                current_source=str(st.get("source", "")),
+                target_source=str(t.get("source", "")),
+                health=health or None,
+            ),
+        )
+    if data.startswith("trp:"):
+        name = data[4:]
+        check_name(name)
+        c = require_controller(ctrl)
+        st = c.set_target_source(name, "")
+        t = _find_target(st, name)
+        if t is not None:
+            return BotReply(format_target_settings(t, str(st.get("source", ""))), _target_settings_menu(name, t))
+        return BotReply(format_status(st), main_keyboard())
+    if data.startswith("tr:"):
+        parts = data.split(":", 2)
+        if len(parts) != 3:
+            raise ControlSyncError("Некорректные данные кнопки станции")
+        name, station_id = parts[1], parts[2]
+        check_name(name)
+        if station_id not in STATION_BY_ID:
+            raise ControlSyncError(f"Неизвестная станция: {station_id}")
+        picked = STATION_BY_ID[station_id]
+        if not picked.catalog:
+            raise ControlSyncError("Эта станция временно убрана из каталога — выберите другую.")
+        c = require_controller(ctrl)
+        st = c.set_target_source(name, station_id)
+        t = _find_target(st, name)
+        if t is not None:
+            return BotReply(format_target_settings(t, str(st.get("source", ""))), _target_settings_menu(name, t))
+        return BotReply(format_target_source_applied(name, station_id, st), main_keyboard())
     if data == "rad":
         return _stations_reply(ctrl, 0)
     if data == "r:fv":
@@ -128,3 +215,24 @@ def _status_dict(ctrl: SyncRemoteController | None) -> dict:
 
 def _status_text(ctrl: SyncRemoteController | None) -> str:
     return format_status(_status_dict(ctrl))
+
+
+def _find_target(st: dict, name: str) -> dict | None:
+    for t in st.get("targets", []):
+        if t.get("name") == name:
+            return t
+    return None
+
+
+def _target_settings_menu(name: str, t: dict) -> dict:
+    """Кнопки экрана цели (dict-версия для sync-пути)."""
+    from .keyboards import _btn
+
+    rows = [[_btn("🎚 Качество видео", f"tp:{name}:")]]
+    if t.get("source"):
+        rows.append([_btn("📻 Своя станция (список)", f"tsrc:{name}:0")])
+        rows.append([_btn("↩️ Общий источник воркера", f"trp:{name}")])
+    else:
+        rows.append([_btn("📻 Своя станция", f"tsrc:{name}:0")])
+    rows.append([_btn("⬅️ Все цели", "tst"), _btn("🏠 Меню", "stat")])
+    return {"inline_keyboard": rows}

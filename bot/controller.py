@@ -3,6 +3,7 @@
 Хендлеры бота не знают, где живёт воркер: в run_local.py им передаётся
 LocalController (прямые вызовы), на Vercel/Netlify — RemoteController (HTTP).
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -48,6 +49,12 @@ class Controller(ABC):
 
     @abstractmethod
     async def remove_target(self, name: str) -> dict[str, Any]: ...
+
+    @abstractmethod
+    async def set_target_preset(self, name: str, preset: str) -> dict[str, Any]: ...
+
+    @abstractmethod
+    async def set_target_source(self, name: str, url: str) -> dict[str, Any]: ...
 
     @abstractmethod
     async def set_source(self, url: str) -> dict[str, Any]: ...
@@ -100,6 +107,12 @@ class LocalController(Controller):
 
     async def remove_target(self, name: str) -> dict[str, Any]:
         return await self._call(self._worker.remove_target, name)
+
+    async def set_target_preset(self, name: str, preset: str) -> dict[str, Any]:
+        return await self._call(self._worker.set_target_preset, name, preset)
+
+    async def set_target_source(self, name: str, url: str) -> dict[str, Any]:
+        return await self._call(self._worker.set_target_source, name, url)
 
     async def set_source(self, url: str) -> dict[str, Any]:
         return await self._call(self._worker.set_source, url)
@@ -157,30 +170,20 @@ class RemoteController(Controller):
                             try:
                                 return json.loads(text)
                             except ValueError as exc:
-                                raise ControllerError(
-                                    f"воркер вернул некорректный ответ: {text[:200]}"
-                                ) from exc
+                                raise ControllerError(f"воркер вернул некорректный ответ: {text[:200]}") from exc
                         try:
                             detail = json.loads(text).get("detail", text)
                         except ValueError:
                             detail = text
-                        if (
-                            method == "GET"
-                            and resp.status in RETRYABLE_GATEWAY_STATUS
-                            and attempt < attempts - 1
-                        ):
+                        if method == "GET" and resp.status in RETRYABLE_GATEWAY_STATUS and attempt < attempts - 1:
                             await asyncio.sleep(1.5 * (attempt + 1))
                             continue
-                        raise ControllerError(
-                            format_worker_http_error(resp.status, str(detail), self._base)
-                        )
+                        raise ControllerError(format_worker_http_error(resp.status, str(detail), self._base))
         except (TimeoutError, aiohttp.ClientError) as exc:
             hint = ""
             if isinstance(exc, TimeoutError) and method != "GET":
                 hint = " Запрос мог всё же выполниться — проверьте /status."
-            raise ControllerError(
-                f"воркер недоступен ({url}): {exc.__class__.__name__}.{hint}"
-            ) from exc
+            raise ControllerError(f"воркер недоступен ({url}): {exc.__class__.__name__}.{hint}") from exc
 
     async def status(self) -> dict[str, Any]:
         return await self._request("GET", "/status")
@@ -199,6 +202,12 @@ class RemoteController(Controller):
 
     async def remove_target(self, name: str) -> dict[str, Any]:
         return await self._request("DELETE", f"/targets/{name}")
+
+    async def set_target_preset(self, name: str, preset: str) -> dict[str, Any]:
+        return await self._request("POST", f"/targets/{name}/preset", {"preset": preset})
+
+    async def set_target_source(self, name: str, url: str) -> dict[str, Any]:
+        return await self._request("POST", f"/targets/{name}/source", {"url": url})
 
     async def set_source(self, url: str) -> dict[str, Any]:
         return await self._request("PUT", "/source", {"url": url})
@@ -254,6 +263,12 @@ class OfflineController(Controller):
         raise ControllerError(self.MESSAGE)
 
     async def remove_target(self, name: str) -> dict[str, Any]:
+        raise ControllerError(self.MESSAGE)
+
+    async def set_target_preset(self, name: str, preset: str) -> dict[str, Any]:
+        raise ControllerError(self.MESSAGE)
+
+    async def set_target_source(self, name: str, url: str) -> dict[str, Any]:
         raise ControllerError(self.MESSAGE)
 
     async def set_source(self, url: str) -> dict[str, Any]:

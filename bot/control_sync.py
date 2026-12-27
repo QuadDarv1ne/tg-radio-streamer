@@ -1,4 +1,5 @@
 """Синхронный клиент control API воркера (urllib, для Netlify и тестов)."""
+
 from __future__ import annotations
 
 import json
@@ -57,16 +58,10 @@ class SyncRemoteController:
                     detail = json.loads(text).get("detail", text)
                 except ValueError:
                     detail = text
-                if (
-                    method == "GET"
-                    and exc.code in RETRYABLE_GATEWAY_STATUS
-                    and attempt < attempts - 1
-                ):
+                if method == "GET" and exc.code in RETRYABLE_GATEWAY_STATUS and attempt < attempts - 1:
                     time.sleep(1.5 * (attempt + 1))
                     continue
-                raise ControlSyncError(
-                    format_worker_http_error(exc.code, str(detail), self._base)
-                ) from exc
+                raise ControlSyncError(format_worker_http_error(exc.code, str(detail), self._base)) from exc
             except urllib.error.URLError as exc:
                 raise ControlSyncError(f"воркер недоступен ({url}): {exc.reason}") from exc
             except TimeoutError as exc:
@@ -93,6 +88,12 @@ class SyncRemoteController:
 
     def remove_target(self, name: str) -> dict[str, Any]:
         return self._request("DELETE", f"/targets/{name}")
+
+    def set_target_preset(self, name: str, preset: str) -> dict[str, Any]:
+        return self._request("POST", f"/targets/{name}/preset", {"preset": preset})
+
+    def set_target_source(self, name: str, url: str) -> dict[str, Any]:
+        return self._request("POST", f"/targets/{name}/source", {"url": url})
 
     def set_source(self, url: str) -> dict[str, Any]:
         return self._request("PUT", "/source", {"url": url})
