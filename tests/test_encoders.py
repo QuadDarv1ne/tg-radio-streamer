@@ -6,6 +6,7 @@ from streamer.ffmpeg import (
     VIDEO_ENCODER_PREFERENCE,
     build_args,
     parse_encoders,
+    probe_encoder_works,
     resolve_video_encoder,
 )
 
@@ -81,3 +82,49 @@ def test_build_args_qsv_uses_nv12() -> None:
 def test_video_encoder_preference_order() -> None:
     assert VIDEO_ENCODER_PREFERENCE[-1] == "libx264"
     assert VIDEO_ENCODER_PREFERENCE.index("h264_nvenc") < VIDEO_ENCODER_PREFERENCE.index("h264_amf")
+
+
+def test_resolve_video_encoder_with_probe_skips_broken_gpu() -> None:
+    """Сборка ffmpeg может значить nvenc без видеокарты — probe отсевает нерабочий."""
+    calls: list[str] = []
+
+    def probe(encoder: str) -> bool:
+        calls.append(encoder)
+        return encoder == "libx264"
+
+    assert resolve_video_encoder("auto", ["h264_nvenc", "libx264"], probe=probe) == "libx264"
+    assert calls == ["h264_nvenc", "libx264"]
+
+
+def test_resolve_video_encoder_probe_not_called_without_auto() -> None:
+    def probe(encoder: str) -> bool:
+        raise AssertionError("probe не должен вызываться для явного энкодера")
+
+    assert resolve_video_encoder("h264_amf", [], probe=probe) == "h264_amf"
+
+
+def test_probe_encoder_works_exit_codes(monkeypatch) -> None:
+    """probe_encoder_works: 0 → True, ненулевой код или OSError → False."""
+    import subprocess
+
+    from streamer import ffmpeg as ffmpeg_mod
+
+    monkeypatch.setattr(
+        ffmpeg_mod.subprocess,
+        "run",
+        lambda *a, **kw: subprocess.CompletedProcess(a, 0, "", ""),
+    )
+    assert probe_encoder_works("ffmpeg", "libx264") is True
+
+    monkeypatch.setattr(
+        ffmpeg_mod.subprocess,
+        "run",
+        lambda *a, **kw: subprocess.CompletedProcess(a, 1, "", "No device"),
+    )
+    assert probe_encoder_works("ffmpeg", "h264_nvenc") is False
+
+    def boom(*a, **kw):
+        raise OSError("ffmpeg not found")
+
+    monkeypatch.setattr(ffmpeg_mod.subprocess, "run", boom)
+    assert probe_encoder_works("ffmpeg", "libx264") is False

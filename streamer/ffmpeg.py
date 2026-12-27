@@ -81,18 +81,65 @@ def detect_encoders(ffmpeg_bin: str = "ffmpeg", *, timeout: float = 10.0) -> lis
     return parse_encoders(out.stdout or "")
 
 
-def resolve_video_encoder(requested: str, available: list[str]) -> str:
+def probe_encoder_works(ffmpeg_bin: str, encoder: str, *, timeout: float = 8.0) -> bool:
+    """Реально ли работает энкодер: короткий encode кадра в null-muxer.
+
+    Сборка ffmpeg может содержать h264_nvenc/h264_qsv в списке -encoders,
+    но без видеокарты (или без драйвера) он падает уже при запуске —
+    для VIDEO_ENCODER=auto нужна проверка делом, а не только по списку.
+    """
+    args = [
+        ffmpeg_bin,
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=black:s=64x64:r=10:d=0.2",
+        "-frames:v",
+        "1",
+        "-c:v",
+        encoder,
+        "-pix_fmt",
+        "yuv420p",
+        "-f",
+        "null",
+        "-",
+    ]
+    try:
+        out = subprocess.run(
+            args,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+            **popen_flags(),
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return out.returncode == 0
+
+
+def resolve_video_encoder(requested: str, available: list[str], *, probe=None) -> str:
     """VIDEO_ENCODER=auto → первый доступный энкодер по предпочтению.
 
     Явно заданный энкодер возвращается как есть: не подменяем выбор
     пользователя молча (ffmpeg сам сообщит, если энкодер недоступен).
+
+    probe — проверка «энкодер реально работает» (см. probe_encoder_works);
+    если задана, кандидаты перебираются с реальным прогоном: сборка ffmpeg
+    может значить nvenc/qsv в -encoders без видеокарты на машине.
     """
     value = (requested or "").strip()
     if value.lower() != "auto":
         return value or "libx264"
     for encoder in VIDEO_ENCODER_PREFERENCE:
-        if encoder in available:
-            return encoder
+        if encoder not in available:
+            continue
+        if probe is not None and not probe(encoder):
+            continue
+        return encoder
     return "libx264"
 
 

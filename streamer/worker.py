@@ -27,7 +27,7 @@ from .asyncio_util import install_windows_asyncio_log_filter, install_windows_pr
 from .config import WorkerConfig
 from .data_backup import backup_data_dir
 from .favorites import load_favorites, save_favorites, toggle_favorite
-from .ffmpeg import build_args, detect_encoders, resolve_video_encoder
+from .ffmpeg import build_args, detect_encoders, probe_encoder_works, resolve_video_encoder
 from .fs_util import file_mtime
 from .log_util import tail_lines, truncate_log_if_large
 from .metrics import render_prometheus
@@ -320,14 +320,20 @@ class StreamerWorker:
     async def _resolve_encoder(self) -> None:
         """VIDEO_ENCODER=auto → автоопределение аппаратного энкодера.
 
-        Детект запускает `ffmpeg -encoders` (subprocess) — только вне event loop.
+        Детект запускает `ffmpeg -encoders` и пробный encode (subprocess) —
+        только вне event loop.
         """
         requested = (self.cfg.video_encoder or "").strip()
         if requested.lower() != "auto":
             self.video_encoder = requested or "libx264"
             return
         available = await asyncio.to_thread(detect_encoders, self.cfg.ffmpeg_bin)
-        self.video_encoder = resolve_video_encoder("auto", available)
+
+        def probe(encoder: str) -> bool:
+            # список -encoders может значить nvenc/qsv без видеокарты — проверяем прогоном
+            return probe_encoder_works(self.cfg.ffmpeg_bin, encoder)
+
+        self.video_encoder = await asyncio.to_thread(resolve_video_encoder, "auto", available, probe=probe)
         log.info(
             "VIDEO_ENCODER=auto → выбран %s (доступны: %s)",
             self.video_encoder,
