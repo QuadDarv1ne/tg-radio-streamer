@@ -26,6 +26,7 @@ from pydantic import BaseModel
 from .asyncio_util import install_windows_asyncio_log_filter, install_windows_proactor_exception_handler
 from .config import WorkerConfig
 from .data_backup import backup_data_dir
+from .favorites import load_favorites, save_favorites, toggle_favorite
 from .ffmpeg import build_args
 from .fs_util import file_mtime
 from .log_util import tail_lines, truncate_log_if_large
@@ -719,6 +720,13 @@ class StreamerWorker:
         health = load_health(self.cfg.data_dir)
         return {"ok": True, "health": health}
 
+    def favorites_snapshot(self) -> list[str]:
+        return load_favorites(self.cfg.data_dir)
+
+    def toggle_favorite(self, station_id: str) -> dict[str, Any]:
+        ids, added = toggle_favorite(self.cfg.data_dir, station_id)
+        return {"ok": True, "id": station_id, "added": added, "favorites": ids}
+
     async def probe_stations_catalog(self) -> dict[str, Any]:
         timeout = max(3.0, self.cfg.station_probe_timeout)
         rows, failures = await asyncio.to_thread(
@@ -1059,6 +1067,35 @@ class StreamerWorker:
         async def stations_probe() -> dict:
             return await self._safe(self.probe_stations_catalog)
 
+        @app.get("/favorites")
+        async def favorites_list() -> dict:
+            return {"ok": True, "favorites": load_favorites(self.cfg.data_dir)}
+
+        @app.put("/favorites")
+        async def favorites_replace(body: FavoritesBody) -> dict:
+            from bot.stations import STATION_BY_ID
+
+            unknown = [sid for sid in body.ids if sid not in STATION_BY_ID]
+            if unknown:
+                raise HTTPException(status_code=400, detail=f"неизвестные станции: {', '.join(unknown)}")
+            try:
+                ids = save_favorites(self.cfg.data_dir, list(body.ids))
+            except ValueError as exc:
+                raise HTTPException(status_code=500, detail=str(exc)) from exc
+            return {"ok": True, "favorites": ids}
+
+        @app.post("/favorites/toggle")
+        async def favorites_toggle(body: FavoriteToggleBody) -> dict:
+            from bot.stations import STATION_BY_ID
+
+            if body.id not in STATION_BY_ID:
+                raise HTTPException(status_code=400, detail=f"неизвестная станция: {body.id}")
+            try:
+                ids, added = toggle_favorite(self.cfg.data_dir, body.id)
+            except ValueError as exc:
+                raise HTTPException(status_code=500, detail=str(exc)) from exc
+            return {"ok": True, "favorites": ids, "added": added}
+
         return app
 
     @staticmethod
@@ -1106,6 +1143,14 @@ class TargetBody(BaseModel):
 
 class SourceBody(BaseModel):
     url: str
+
+
+class FavoritesBody(BaseModel):
+    ids: list[str]
+
+
+class FavoriteToggleBody(BaseModel):
+    id: str
 
 
 async def run_worker(cfg: WorkerConfig, host: str | None = None, port: int | None = None) -> None:

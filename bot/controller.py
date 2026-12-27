@@ -64,6 +64,12 @@ class Controller(ABC):
     @abstractmethod
     async def probe_stations(self) -> dict[str, Any]: ...
 
+    @abstractmethod
+    async def favorites(self) -> list[str]: ...
+
+    @abstractmethod
+    async def toggle_favorite(self, station_id: str) -> dict[str, Any]: ...
+
 
 class LocalController(Controller):
     """Бот и стример в одном процессе (run_local.py) — прямые вызовы воркера."""
@@ -112,6 +118,12 @@ class LocalController(Controller):
 
     async def probe_stations(self) -> dict[str, Any]:
         return await self._call(self._worker.probe_stations_catalog)
+
+    async def favorites(self) -> list[str]:
+        return self._worker.favorites_snapshot()
+
+    async def toggle_favorite(self, station_id: str) -> dict[str, Any]:
+        return await self._call(self._worker.toggle_favorite, station_id)
 
 
 class RemoteController(Controller):
@@ -207,6 +219,14 @@ class RemoteController(Controller):
         probe_timeout = aiohttp.ClientTimeout(total=max(300.0, total))
         return await self._request("POST", "/stations/probe", {}, timeout=probe_timeout)
 
+    async def favorites(self) -> list[str]:
+        data = await self._request("GET", "/favorites")
+        fav = data.get("favorites", [])
+        return [str(x) for x in fav] if isinstance(fav, list) else []
+
+    async def toggle_favorite(self, station_id: str) -> dict[str, Any]:
+        return await self._request("POST", "/favorites/toggle", {"id": station_id})
+
 
 class OfflineController(Controller):
     """CONTROL_URL не задан: бот отвечает, но управлять нечем."""
@@ -249,6 +269,12 @@ class OfflineController(Controller):
         return {"ok": True, "health": {}}
 
     async def probe_stations(self) -> dict[str, Any]:
+        raise ControllerError(self.MESSAGE)
+
+    async def favorites(self) -> list[str]:
+        return []
+
+    async def toggle_favorite(self, station_id: str) -> dict[str, Any]:
         raise ControllerError(self.MESSAGE)
 
 

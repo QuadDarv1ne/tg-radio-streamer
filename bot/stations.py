@@ -203,6 +203,47 @@ STATIONS: tuple[Station, ...] = (
         native_aac=True,
     ),
     Station(
+        "novogodnee_radio",
+        "Новогоднее Радио",
+        "новогодний · основной",
+        # Основной новогодний эфир (radio-online.ru/41666, s3.radiostreams.ru).
+        "https://s3.radiostreams.ru/novogodneeradio",
+        "https://radio-online.ru/uploads/posts/radio/1/novogodnie-xityi-101ru.webp",
+    ),
+    Station(
+        "newyear_hits",
+        "Новогодние Хиты",
+        "новогодний",
+        # Второе новогоднее (radio-online.ru/7501; AAC 64, ГПМ-прокси).
+        "https://srv01.gpmradio.ru/stream/pro/aac/64/159",
+        "https://radio-online.ru/uploads/posts/radio/1/novogodnie-xityi-101ru.webp",
+        native_aac=True,
+    ),
+    Station(
+        "record_ruszima",
+        "Record · Русская Зима",
+        "новогодний · третий",
+        # HLS 112 kbps (спецпроект Record к НГ; mp3/aacp-аналог ruszima96 тоже жив).
+        "https://hls-01-radiorecord.hostingradio.ru/record-ruszima/112/playlist.m3u8",
+        "https://www.radiorecord.ru/favicon.ico",
+    ),
+    Station(
+        "montecarlo_newyear",
+        "Монте-Карло · Новогоднее",
+        "новогодний спецпроект",
+        # Сезонный поток ГПМ (montecarlo.ru/online/newyear/stream → HLS).
+        "https://hls-01-montecarlo.hostingradio.ru/newyear/playlist.m3u8",
+        "https://montecarlo.ru/favicon.ico",
+    ),
+    Station(
+        "christmas_lite",
+        "The Christmas Lite",
+        "новогодний · лёгкий",
+        # Хит FM НГ-подканал (hls-01-hitfm/hitnewyear).
+        "https://hls-01-hitfm.hostingradio.ru/hitnewyear/playlist.m3u8",
+        "https://www.hitfm.ru/favicon.ico",
+    ),
+    Station(
         "energy",
         "Радио ENERGY (NRJ)",
         "танцевальная",

@@ -110,3 +110,11 @@ class SyncRemoteController:
 
     def probe_stations(self) -> dict[str, Any]:
         return self._request("POST", "/stations/probe", {}, timeout=max(300.0, self._timeout))
+
+    def favorites(self) -> list[str]:
+        data = self._request("GET", "/favorites")
+        fav = data.get("favorites", [])
+        return [str(x) for x in fav] if isinstance(fav, list) else []
+
+    def toggle_favorite(self, station_id: str) -> dict[str, Any]:
+        return self._request("POST", "/favorites/toggle", {"id": station_id})

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from .catalog_health import sync_station_health
 from .control_sync import ControlSyncError, SyncRemoteController
+from .favorites_kb import favorites_empty_keyboard, favorites_keyboard
 from .keyboards import main_keyboard, stations_keyboard, targets_keyboard
 from .metrics_format import format_metrics_summary
 from .reply import BotReply
@@ -12,6 +13,25 @@ from .stations import STATION_BY_ID
 from .status_format import format_status
 from .text_commands import require_controller
 from .validation import check_name
+
+
+def _favorites_set(ctrl: SyncRemoteController | None) -> set[str]:
+    if ctrl is None:
+        return set()
+    try:
+        return set(ctrl.favorites())
+    except ControlSyncError:
+        return set()
+
+
+def _stations_reply(ctrl: SyncRemoteController | None, page: int = 0) -> BotReply:
+    st = _status_dict(ctrl)
+    health = sync_station_health(ctrl)
+    favs = _favorites_set(ctrl)
+    return BotReply(
+        stations_picker_text(st.get("source", ""), page),
+        stations_keyboard(page=page, current_source=st.get("source", ""), health=health or None, favorites=favs),
+    )
 
 
 def handle_callback(data: str, ctrl: SyncRemoteController | None) -> BotReply:
@@ -30,23 +50,34 @@ def handle_callback(data: str, ctrl: SyncRemoteController | None) -> BotReply:
         st = _status_dict(ctrl)
         return BotReply(format_status(st), targets_keyboard(st))
     if data == "rad":
-        st = _status_dict(ctrl)
-        health = sync_station_health(ctrl)
+        return _stations_reply(ctrl, 0)
+    if data == "r:fv":
+        favs = _favorites_set(ctrl)
+        if not favs:
+            return BotReply(
+                "⭐ <b>Избранных пока нет</b>\n\n"
+                "Откройте список станций и нажмите ☆ рядом с названием — "
+                "она появится здесь и вверху общего списка.",
+                favorites_empty_keyboard(),
+            )
+        ids = [sid for sid in favs if sid in STATION_BY_ID]
         return BotReply(
-            stations_picker_text(st.get("source", ""), 0),
-            stations_keyboard(page=0, current_source=st.get("source", ""), health=health or None),
+            "⭐ <b>Избранные станции</b>\nНажмите станцию — эфир переключится на неё.",
+            favorites_keyboard(ids),
         )
+    if data.startswith("r:f:"):
+        station_id = data[4:]
+        if station_id not in STATION_BY_ID:
+            raise ControlSyncError(f"Неизвестная станция: {station_id}")
+        c = require_controller(ctrl)
+        c.toggle_favorite(station_id)
+        return _stations_reply(ctrl, 0)
     if data.startswith("r:p:"):
         try:
             page = int(data[4:])
         except ValueError as e:
             raise ControlSyncError("Некорректная страница списка станций") from e
-        st = _status_dict(ctrl)
-        health = sync_station_health(ctrl)
-        return BotReply(
-            stations_picker_text(st.get("source", ""), page),
-            stations_keyboard(page=page, current_source=st.get("source", ""), health=health or None),
-        )
+        return _stations_reply(ctrl, page)
     if data.startswith("r:s:"):
         station_id = data[4:]
         if station_id not in STATION_BY_ID:
@@ -59,9 +90,10 @@ def handle_callback(data: str, ctrl: SyncRemoteController | None) -> BotReply:
         if health and not station_visible_in_catalog(station_id, health):
             raise ControlSyncError("Поток станции сейчас недоступен (smoke-test). Выберите другую.")
         status = c.set_source(picked.url)
+        favs = _favorites_set(ctrl)
         return BotReply(
             format_source_picked(station_id, status),
-            main_keyboard(),
+            stations_keyboard(current_source=picked.url, health=health or None, favorites=favs),
         )
     if data == "st:all":
         c = require_controller(ctrl)
