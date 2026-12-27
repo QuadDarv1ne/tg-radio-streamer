@@ -21,3 +21,15 @@
   to = "/.netlify/functions/health"
   status = 200
   force = true
+
+# Чистые ссылки на страницы сайта (pretty URLs Netlify и так отдаёт,
+# но редиректы страхуют от конфликтов с будущими путями).
+[[redirects]]
+  from = "/stations"
+  to = "/stations.html"
+  status = 200
+
+[[redirects]]
+  from = "/setup"
+  to = "/setup.html"
+  status = 200

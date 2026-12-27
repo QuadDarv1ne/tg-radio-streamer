@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Настройка — tg-radio-streamer</title>
 <meta name="description" content="Пресеты качества эфира, источники и развёртывание воркера на своём сервере.">
-<link rel="stylesheet" href="styles.css?v=3">
-<script src="app.js?v=3" defer></script>
+<link rel="stylesheet" href="styles.css?v=4">
+<script src="app.js?v=4" defer></script>
 </head>
 <body>
 <header class="site-header">
@@ -14,7 +14,7 @@
     <a class="site-logo" href="index.html">📻 tg-radio-streamer</a>
     <nav class="site-nav" aria-label="Основная навигация">
       <button class="menu-button" type="button" popovertarget="site-menu" popovertargetaction="toggle" aria-controls="site-menu">
-        Меню
+        <span class="menu-icon" aria-hidden="true">☰</span> Меню
       </button>
       <ul id="site-menu" class="site-menu" popover="auto">
         <li><a href="index.html">Главная</a></li>
@@ -49,6 +49,42 @@
         <h2>🔴 Full HD</h2>
         <p>1920×1080 @ 30 fps, 2500 kbps</p>
         <p>Нужно 4+ vCPU: на слабой ВМ будут рестарты потока.</p>
+      </section>
+    </div>
+  </section>
+
+  <section aria-labelledby="monitor-h" style="margin-block-start: 2rem;">
+    <h2 id="monitor-h">Мониторинг ресурсов</h2>
+    <div class="cards">
+      <section class="card">
+        <h2>📈 CPU · RAM · диск</h2>
+        <p>Воркер отдаёт загрузку CPU, память и заполненность диска (<code>DATA_DIR</code>)
+        в <code>/status</code>, <code>/health</code> и Prometheus <code>/metrics</code>
+        (<code>tg_radio_cpu_percent</code>, <code>tg_radio_memory_percent</code>,
+        <code>tg_radio_disk_percent</code>). Отдельной настройки не требуется.</p>
+      </section>
+      <section class="card">
+        <h2>🎮 GPU</h2>
+        <p>Если на сервере есть NVIDIA (<code>nvidia-smi</code>), воркер показывает
+        загрузку и память GPU (<code>tg_radio_gpu_*</code>). На сайте — в блоке статуса
+        на главной, в боте — в <code>/status</code> и сводке метрик.</p>
+      </section>
+    </div>
+  </section>
+
+  <section aria-labelledby="encoders-h" style="margin-block-start: 2rem;">
+    <h2 id="encoders-h">Энкодеры видео</h2>
+    <div class="cards">
+      <section class="card">
+        <h2>🖥️ CPU (libx264)</h2>
+        <p>По умолчанию. Baseline + ultrafast и жёсткий CBR — битрейт держится ровно
+        заданным (важно для VK Play Live).</p>
+      </section>
+      <section class="card">
+        <h2>⚡ GPU</h2>
+        <p>Аппаратные энкодеры: <code>h264_nvenc</code> (NVIDIA), <code>h264_qsv</code>
+        (Intel), <code>h264_amf</code> (AMD). Включите <code>VIDEO_ENCODER=auto</code> —
+        воркер сам выберет доступный GPU-энкодер, иначе останется libx264.</p>
       </section>
     </div>
   </section>

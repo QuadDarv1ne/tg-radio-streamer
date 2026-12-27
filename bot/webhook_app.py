@@ -42,11 +42,16 @@ def create_webhook_app(cfg: BotConfig | None = None) -> FastAPI:
                     strict_health=False,
                     timeout=min(cfg.control_timeout, 25.0),
                 )
+                # Прокидываем на сайт всё, что есть в /health воркера: счётчики
+                # эфиров, версию, uptime и ресурсы хоста (CPU/RAM/диск/GPU).
                 payload["worker"] = {
                     "ok": result.ok,
                     "message": result.message,
+                    "version": result.data.get("version"),
                     "running_streams": result.data.get("running_streams"),
                     "targets_total": result.data.get("targets_total"),
+                    "worker_uptime": result.data.get("worker_uptime"),
+                    "resources": result.data.get("resources"),
                 }
             except Exception as exc:  # noqa: BLE001
                 payload["worker"] = {"ok": False, "message": str(exc)[:200]}

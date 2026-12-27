@@ -127,29 +127,62 @@
     color: var(--text);
     font: inherit;
     cursor: pointer;
+    /* Явный якорь для меню-popover; игнорируется без CSS anchor positioning. */
+    anchor-name: --menu-button;
   }
 
   .menu-button:hover {
     border-color: var(--accent);
   }
 
+  .menu-icon {
+    font-size: 1.05em;
+    line-height: 1;
+    color: var(--text-muted);
+  }
+
+  .menu-button:hover .menu-icon,
+  .menu-button:focus-visible .menu-icon {
+    color: var(--accent);
+  }
+
   .site-menu {
     /* Узкий layout: popover, привязан к кнопке. Сам ul — и есть меню.
-       Точные top/right выставляет app.js по кнопке при открытии. */
+       Позицию задаёт CSS anchor positioning (@supports ниже), а в браузерах
+       без него — app.js (top/right по кнопке при открытии). */
     position: fixed;
-    inset: auto;
-    inset-block-start: 3.75rem; /* fallback, пока JS не поставил точные значения */
-    inset-inline-end: 1rem;
     inline-size: min(80dvw, 18rem);
     max-block-size: calc(100dvh - 5rem);
     overflow: auto;
-    margin: 0.25rem 0 0;
     padding: 0.4rem;
     list-style: none;
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius);
     box-shadow: 0 12px 32px rgb(0 0 0 / 0.45);
+  }
+
+  /* Фолбэк без CSS anchor positioning: сбрасываем UA-центрирование popover и
+     отдаём позицию JS (top/right выставляет app.js по кнопке). */
+  @supports not (anchor-name: --a) {
+    .site-menu:where([popover]) {
+      inset: auto;
+      inset-block-start: 3.75rem; /* пока JS не поставил точные значения */
+      inset-inline-end: 1rem;
+      margin: 0.25rem 0 0;
+    }
+  }
+
+  /* CSS anchor positioning (Baseline: Chrome 125+, Safari 26+, Firefox 147+):
+     popover декларативно привязан к кнопке-триггеру через anchor-name.
+     inset: auto обязателен — иначе UA-центрирование перекроет anchor(). */
+  @supports (anchor-name: --a) {
+    .site-menu:where([popover]) {
+      inset: auto;
+      margin: 0.35rem 0 0;
+      top: anchor(--menu-button bottom);
+      right: anchor(--menu-button right);
+    }
   }
 
   .site-menu a {
@@ -279,19 +312,24 @@
     margin-block-start: 0.5em;
   }
 
-  /* Статус эфиров */
+  /* Статус эфиров и ресурсов воркера (чипы) */
   .status {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.6rem 2rem;
-    align-items: baseline;
-    margin-block-start: 0.8rem;
+    gap: 0.5rem;
+    align-items: center;
+    margin-block-start: 0.9rem;
   }
 
   .status-item {
-    display: flex;
+    display: inline-flex;
     align-items: baseline;
     gap: 0.45rem;
+    padding: 0.28rem 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--surface-2);
+    font-size: 0.92rem;
   }
 
   .status-label {

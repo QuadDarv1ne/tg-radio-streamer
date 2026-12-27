@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>tg-radio-streamer — радио в Telegram</title>
 <meta name="description" content="Статус радио-стримера: эфиры Telegram и VK, каталог станций, настройка.">
-<link rel="stylesheet" href="styles.css?v=3">
-<script src="app.js?v=3" defer></script>
+<link rel="stylesheet" href="styles.css?v=4">
+<script src="app.js?v=4" defer></script>
 </head>
 <body>
 <header class="site-header">
@@ -14,7 +14,7 @@
     <a class="site-logo" href="index.html">📻 tg-radio-streamer</a>
     <nav class="site-nav" aria-label="Основная навигация">
       <button class="menu-button" type="button" popovertarget="site-menu" popovertargetaction="toggle" aria-controls="site-menu">
-        Меню
+        <span class="menu-icon" aria-hidden="true">☰</span> Меню
       </button>
       <ul id="site-menu" class="site-menu" popover="auto">
         <li><a href="index.html">Главная</a></li>
@@ -34,6 +34,13 @@
     <div class="status" id="worker-status" aria-live="polite">
       <span class="status-item"><span class="status-label">Бот:</span> <span class="status-value is-ok" id="st-bot">проверяем…</span></span>
       <span class="status-item"><span class="status-label">Воркер:</span> <span class="status-value" id="st-worker">проверяем…</span></span>
+      <span class="status-item"><span class="status-label">Версия:</span> <span class="status-value" id="st-version">—</span></span>
+      <span class="status-item"><span class="status-label">Эфиры:</span> <span class="status-value" id="st-streams">—</span></span>
+      <span class="status-item"><span class="status-label">Uptime:</span> <span class="status-value" id="st-uptime">—</span></span>
+      <span class="status-item"><span class="status-label">CPU:</span> <span class="status-value" id="st-cpu">—</span></span>
+      <span class="status-item"><span class="status-label">RAM:</span> <span class="status-value" id="st-ram">—</span></span>
+      <span class="status-item"><span class="status-label">Диск:</span> <span class="status-value" id="st-disk">—</span></span>
+      <span class="status-item" id="st-gpu-item" hidden><span class="status-label">GPU:</span> <span class="status-value" id="st-gpu">—</span></span>
     </div>
   </section>
 
@@ -41,7 +48,9 @@
     <section class="card">
       <h2>📡 Эфиры</h2>
       <p>Текущие цели и их состояние показывает бот — команда <code>/status</code>.
-      Здесь виден краткий статус воркера: жив ли он и сколько эфиров идёт.</p>
+      Здесь видны статус воркера, число эфиров, uptime и ресурсы сервера: CPU,
+      память, диск и GPU (если есть). Те же метрики — в Prometheus
+      (<code>GET /metrics</code>) и в боте.</p>
     </section>
     <section class="card">
       <h2>🎵 Станции</h2>

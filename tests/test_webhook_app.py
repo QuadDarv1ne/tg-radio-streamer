@@ -64,3 +64,32 @@ def test_webhook_rejects_bad_secret(client: TestClient, monkeypatch) -> None:
     c = TestClient(create_webhook_app(cfg))
     resp = c.post("/webhook", json={"update_id": 1}, headers={})
     assert resp.status_code == 401
+
+
+def test_health_forwards_resources_and_uptime(monkeypatch) -> None:
+    """Сайт получает ресурсы воркера: /health прокидывает version/uptime/resources."""
+    from unittest.mock import MagicMock
+
+    import bot.webhook_app as wh
+    from bot.config import BotConfig
+    from bot.webhook_app import create_webhook_app
+
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:ABC")
+    monkeypatch.setenv("CONTROL_URL", "http://worker.test")
+    monkeypatch.setenv("CONTROL_TOKEN", "t")
+    mock_result = MagicMock()
+    mock_result.ok = True
+    mock_result.message = "ok"
+    mock_result.data = {
+        "version": "0.1.0",
+        "running_streams": 1,
+        "targets_total": 2,
+        "worker_uptime": 3600,
+        "resources": {"cpu": {"count": 2, "percent": 10.0}},
+    }
+    monkeypatch.setattr(wh, "probe_worker", lambda *a, **k: mock_result)
+    c = TestClient(create_webhook_app(BotConfig()))
+    w = c.get("/health").json()["worker"]
+    assert w["version"] == "0.1.0"
+    assert w["worker_uptime"] == 3600
+    assert w["resources"]["cpu"]["percent"] == 10.0
