@@ -1,7 +1,13 @@
 #!/usr/bin/env python3
-"""Скопировать assets/station_art/*.jpg → data/art/ (если файла нет или он <12KB)."""
+"""Скопировать assets/station_art/*.jpg → data/art/.
+
+Файл перезаписывается, если в data/art его нет, он меньше MIN_BYTES
+(сломанный/заглушка) или отличается от bundled (обновление в репозитории
+должно доезжать до сервера — иначе новые обложки не применяются).
+"""
 from __future__ import annotations
 
+import filecmp
 import os
 import shutil
 import sys
@@ -27,7 +33,7 @@ def main() -> int:
         dst = os.path.join(dst_dir, f"{st.id}.jpg")
         if not os.path.isfile(src):
             continue
-        if os.path.isfile(dst) and os.path.getsize(dst) >= MIN_BYTES:
+        if os.path.isfile(dst) and os.path.getsize(dst) >= MIN_BYTES and filecmp.cmp(src, dst, shallow=False):
             continue
         shutil.copy2(src, dst)
         print("[bundled]", st.id)
