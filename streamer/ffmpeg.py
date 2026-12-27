@@ -81,7 +81,7 @@ def build_args(
     elif video_mode == "image" and video_image:
         args += [
             "-thread_queue_size",
-            "512",
+            "1024",
             "-loop",
             "1",
             "-framerate",
