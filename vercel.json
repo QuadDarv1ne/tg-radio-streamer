@@ -2,7 +2,9 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [
     { "source": "/webhook", "destination": "/api/index" },
-    { "source": "/health", "destination": "/api/index" }
+    { "source": "/health", "destination": "/api/index" },
+    { "source": "/stations", "destination": "/stations.html" },
+    { "source": "/setup", "destination": "/setup.html" }
   ],
   "functions": {
     "api/index.py": {
