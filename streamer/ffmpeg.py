@@ -26,6 +26,21 @@ def _tee_output_specs(target_urls: list[str]) -> str:
     return "|".join(f"[f=flv:onfail=ignore]{url}" for url in target_urls)
 
 
+def _double_bitrate(value: str) -> str:
+    """Удвоить битрейт вида "800k"/"1M"/"800000" для -bufsize (CBR-буфер ~2 сек)."""
+    text = value.strip().lower()
+    suffix = ""
+    if text.endswith(("k", "m")):
+        suffix, text = text[-1], text[:-1]
+    try:
+        number = float(text) * 2
+    except ValueError:
+        return value
+    if suffix:
+        return f"{int(number)}{suffix}"
+    return str(int(number))
+
+
 def build_args(
     *,
     source_url: str,
@@ -154,6 +169,8 @@ def build_args(
             ]
         else:
             # Программный libx264: ultrafast + baseline — минимальная нагрузка на CPU.
+            # CBR (minrate=maxrate=b:v + nal-hrd=cbr): на статичной картинке ABR не
+            # добирает битрейт, и площадки (VK Play Live) видят 400k вместо заданных 800k.
             args += [
                 "-profile:v",
                 "baseline",
@@ -177,6 +194,14 @@ def build_args(
                 "cfr",
                 "-b:v",
                 video_bitrate,
+                "-minrate",
+                video_bitrate,
+                "-maxrate",
+                video_bitrate,
+                "-bufsize",
+                _double_bitrate(video_bitrate),
+                "-x264-params",
+                "nal-hrd=cbr",
             ]
     else:
         args += ["-map", "0:a:0", "-map_metadata", "-1"]

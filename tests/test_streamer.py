@@ -131,6 +131,29 @@ def test_build_args_encoder_default_libx264_keeps_profile() -> None:
     assert args[args.index("-preset") + 1] == "ultrafast"
 
 
+def test_build_args_libx264_cbr_bitrate() -> None:
+    """ABR на статичной картинке не добирает битрейт: нужен жёсткий CBR (VK Play Live)."""
+    args = build_args(
+        source_url="https://stream.radioparadise.com/aac-320",
+        target_url="rtmps://x/y:KEY",
+        video_bitrate="800k",
+    )
+    assert args[args.index("-b:v") + 1] == "800k"
+    assert args[args.index("-minrate") + 1] == "800k"
+    assert args[args.index("-maxrate") + 1] == "800k"
+    assert args[args.index("-bufsize") + 1] == "1600k"
+    assert args[args.index("-x264-params") + 1] == "nal-hrd=cbr"
+
+
+def test_double_bitrate_variants() -> None:
+    from streamer.ffmpeg import _double_bitrate
+
+    assert _double_bitrate("800k") == "1600k"
+    assert _double_bitrate("1M") == "2m"
+    assert _double_bitrate("800000") == "1600000"
+    assert _double_bitrate("мусор") == "мусор"
+
+
 def test_worker_config_video_encoder_validation() -> None:
     cfg = WorkerConfig(video_encoder="h264_amf")
     cfg.validate()  # не должно падать
