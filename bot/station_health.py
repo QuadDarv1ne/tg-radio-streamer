@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from .stations import STATION_BY_ID, STATIONS, Station
@@ -21,7 +21,8 @@ def health_path(data_dir: str = "data") -> str:
 
 
 def _now_iso() -> str:
-    return datetime.now(UTC).replace(microsecond=0).isoformat()
+    # timezone.utc вместо datetime.UTC: Netlify-функции работают на python3.8
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()  # noqa: UP017
 
 
 def load_health(data_dir: str = "data") -> dict[str, dict[str, Any]]:

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import logging
 import shutil
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -17,7 +17,8 @@ def backup_data_dir(data_dir: str, *, keep: int = 20, reason: str = "") -> Path 
     if not data.is_dir():
         return None
     suffix = f"-{reason}" if reason else ""
-    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S-%f")
+    # timezone.utc вместо datetime.UTC: Netlify-функции работают на python3.8
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")  # noqa: UP017
     dest = data / "backups" / f"{stamp}{suffix}"
     dest.mkdir(parents=True, exist_ok=True)
     copied = 0

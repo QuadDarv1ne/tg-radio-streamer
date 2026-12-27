@@ -1,0 +1,8 @@
+# Netlify: редиректы на функции и pretty URLs для страниц сайта.
+# Файл нужен, потому что деплой через API (digest) не читает netlify.toml.
+# Формат: <from> <to> [код]
+
+/webhook   /.netlify/functions/telegram  200
+/health    /.netlify/functions/health    200
+/stations  /stations.html                200
+/setup     /setup.html                   200

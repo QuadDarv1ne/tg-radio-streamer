@@ -16,6 +16,7 @@ import secrets
 import sys
 
 from aiogram import Bot
+from aiogram.types import BotCommand
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, _ROOT)
@@ -27,7 +28,7 @@ try:  # подхватываем .env из корня репозитория
 except ImportError:  # pragma: no cover
     pass
 
-from bot.menu import BOT_MENU  # noqa: E402
+from bot.menu import COMMAND_MENU  # noqa: E402
 
 
 async def delete_webhook() -> None:
@@ -48,7 +49,9 @@ async def run(base: str, path: str, secret: str, drop: bool) -> None:
 
     url = base.rstrip("/") + path
     bot = Bot(token)
-    await bot.set_my_commands(BOT_MENU)
+    await bot.set_my_commands(
+        [BotCommand(command=cmd, description=desc) for cmd, desc in COMMAND_MENU]
+    )
     await bot.set_webhook(
         url=url,
         secret_token=secret,

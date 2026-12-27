@@ -1,7 +1,9 @@
-"""Меню команд бота — один список для aiogram, set_webhook и Netlify."""
-from __future__ import annotations
+"""Меню команд бота — один список для aiogram, set_webhook и Netlify.
 
-from aiogram.types import BotCommand
+ВАЖНО: модуль не должен импортировать aiogram — его использует stdlib-путь
+Netlify (bot.tg_api_sync), где aiogram недоступен.
+"""
+from __future__ import annotations
 
 # command, description (как в Telegram Bot API)
 COMMAND_MENU: tuple[tuple[str, str], ...] = (
@@ -19,10 +21,6 @@ COMMAND_MENU: tuple[tuple[str, str], ...] = (
     ("version", "ℹ️ Версия"),
     ("help", "❓ Помощь"),
 )
-
-BOT_MENU: list[BotCommand] = [
-    BotCommand(command=cmd, description=desc) for cmd, desc in COMMAND_MENU
-]
 
 
 def commands_for_api() -> list[dict[str, str]]:

@@ -9,6 +9,7 @@ from aiogram import Bot, Dispatcher, F, Router
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import BaseFilter, Command, CommandObject, CommandStart
 from aiogram.types import (
+    BotCommand,
     CallbackQuery,
     ErrorEvent,
     InlineKeyboardMarkup,
@@ -29,7 +30,7 @@ from .keyboards import target_settings_keyboard as target_settings_keyboard_dict
 from .keyboards import target_source_keyboard as target_source_keyboard_dict
 from .keyboards import targets_keyboard as targets_keyboard_dict
 from .log_format import format_target_log
-from .menu import BOT_MENU
+from .menu import COMMAND_MENU
 from .metrics_format import format_metrics_summary
 from .presets import PRESET_SOURCES
 from .station_health import station_visible_in_catalog
@@ -696,4 +697,6 @@ def build_dispatcher(controller: Controller) -> Dispatcher:
 
 async def register_bot_menu(bot: Bot) -> None:
     """Меню команд слева от поля ввода."""
-    await bot.set_my_commands(BOT_MENU)
+    await bot.set_my_commands(
+        [BotCommand(command=cmd, description=desc) for cmd, desc in COMMAND_MENU]
+    )

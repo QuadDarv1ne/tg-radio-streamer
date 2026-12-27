@@ -5,10 +5,16 @@
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass
 
+# slots доступен с Python 3.10; на Netlify-функциях legacy-рантайм python3.8.
+_STATION_DATACLASS: dict[str, object] = {"frozen": True}
+if sys.version_info >= (3, 10):  # noqa: UP036
+    _STATION_DATACLASS["slots"] = True
 
-@dataclass(frozen=True, slots=True)
+
+@dataclass(**_STATION_DATACLASS)
 class Station:
     id: str
     title: str
