@@ -13,6 +13,7 @@ from streamer.version import __version__
 from .config import BotConfig
 from .controller import make_controller
 from .handlers import build_dispatcher
+from .site_api import add_site_routes
 from .worker_monitor import probe_worker
 
 log = logging.getLogger(__name__)
@@ -22,10 +23,12 @@ def create_webhook_app(cfg: BotConfig | None = None) -> FastAPI:
     """Собирает FastAPI с маршрутами /health и POST /webhook."""
     cfg = cfg or BotConfig()
     cfg.validate()
-    dp = build_dispatcher(make_controller(cfg))
+    controller = make_controller(cfg)
+    dp = build_dispatcher(controller)
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     service = "tg-radio-streamer webhook"
+    add_site_routes(app, cfg, controller)
 
     @app.get("/")
     @app.get("/health")

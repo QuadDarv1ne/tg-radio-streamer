@@ -397,6 +397,7 @@
 
   .station-tags {
     display: flex;
+    flex-grow: 1;
     gap: 0.4rem;
     margin-block-start: 0.35rem;
   }
@@ -464,6 +465,319 @@
     padding: 0.8rem 1rem;
     overflow-x: auto;
     font-size: 0.9rem;
+  }
+
+  /* --- Метрики и управление (metrics.html, stations.html) --- */
+  .card-head {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem 1rem;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .card-head h2 {
+    margin: 0;
+  }
+
+  .card-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    align-items: center;
+  }
+
+  .card-note {
+    color: var(--text-muted);
+    font-size: 0.92rem;
+    margin: 0.4rem 0;
+  }
+
+  .card-note.is-bad {
+    color: var(--bad);
+  }
+
+  .btn {
+    font: inherit;
+    padding: 0.42rem 0.85rem;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text);
+    cursor: pointer;
+  }
+
+  .btn:hover {
+    border-color: var(--accent);
+  }
+
+  .btn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .btn:disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
+
+  .btn.is-primary {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  .btn.is-small {
+    padding: 0.3rem 0.7rem;
+    font-size: 0.88rem;
+  }
+
+  .text-input {
+    font: inherit;
+    padding: 0.45rem 0.75rem;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text);
+    min-inline-size: 0;
+  }
+
+  .text-input:focus {
+    border-color: var(--accent);
+    outline: none;
+  }
+
+  .check {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    color: var(--text-muted);
+    font-size: 0.92rem;
+  }
+
+  .token-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+    margin-block: 0.6rem 0.3rem;
+  }
+
+  .token-row .text-input {
+    flex: 1 1 14rem;
+  }
+
+  .token-state {
+    color: var(--text-muted);
+    font-size: 0.9rem;
+    margin: 0;
+  }
+
+  .token-state.is-ok {
+    color: var(--ok);
+  }
+
+  .token-state.is-bad {
+    color: var(--warn);
+  }
+
+  .summary-block {
+    margin-block: 1.2rem 1rem;
+  }
+
+  .metric-grid {
+    display: grid;
+    gap: 0.7rem;
+    grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+    margin-block: 0.8rem 0.2rem;
+  }
+
+  .metric {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 0.6rem 0.8rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+  }
+
+  .metric-label {
+    color: var(--text-muted);
+    font-size: 0.85rem;
+  }
+
+  .metric-value {
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+
+  .spark-grid {
+    display: grid;
+    gap: 0.8rem;
+    grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+    margin-block: 0.8rem;
+  }
+
+  .spark {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 0.6rem 0.8rem;
+  }
+
+  .spark-head {
+    display: flex;
+    justify-content: space-between;
+    color: var(--text-muted);
+    font-size: 0.88rem;
+    margin-block-end: 0.3rem;
+  }
+
+  .spark-value {
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .spark-canvas {
+    inline-size: 100%;
+    block-size: 48px;
+  }
+
+  .res-list {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 0.25rem 1rem;
+    margin: 0.6rem 0 0;
+    font-size: 0.92rem;
+  }
+
+  .res-list dt {
+    color: var(--text-muted);
+  }
+
+  .res-list dd {
+    margin: 0;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+
+  .table-wrap {
+    overflow-x: auto;
+    margin-block-start: 0.6rem;
+  }
+
+  .data-table {
+    inline-size: 100%;
+    border-collapse: collapse;
+    font-size: 0.93rem;
+  }
+
+  .data-table th,
+  .data-table td {
+    text-align: start;
+    padding: 0.45rem 0.6rem;
+    border-block-end: 1px solid var(--border);
+  }
+
+  .data-table th {
+    color: var(--text-muted);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .data-table td.is-ok {
+    color: var(--ok);
+  }
+
+  .data-table td.is-muted {
+    color: var(--text-muted);
+  }
+
+  .data-table .empty-cell {
+    color: var(--text-muted);
+    text-align: center;
+  }
+
+  .metrics-raw {
+    inline-size: 100%;
+    margin-block-start: 0.6rem;
+    padding: 0.7rem 0.85rem;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text-muted);
+    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+    font-size: 0.82rem;
+    resize: vertical;
+  }
+
+  .metrics-raw:focus {
+    border-color: var(--accent);
+    outline: none;
+  }
+
+  /* --- Переключение станции в эфир --- */
+  .station-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+
+  .star-btn {
+    font: inherit;
+    line-height: 1;
+    background: none;
+    border: none;
+    color: var(--text-muted);
+    cursor: pointer;
+    padding: 0 0.15rem;
+  }
+
+  .star-btn.is-on {
+    color: var(--warn);
+  }
+
+  .star-btn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .station-actions {
+    margin-block-start: auto;
+    padding-block-start: 0.5rem;
+  }
+
+  .onair-card {
+    margin-block-start: 1.4rem;
+  }
+
+  .onair-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    align-items: center;
+    margin-block: 0.6rem 0.2rem;
+  }
+
+  .onair-row label {
+    color: var(--text-muted);
+  }
+
+  .onair-state {
+    min-block-size: 1.4em;
+    margin: 0.3rem 0 0;
+    font-size: 0.92rem;
+    color: var(--text-muted);
+  }
+
+  .onair-state.is-ok {
+    color: var(--ok);
+  }
+
+  .onair-state.is-bad {
+    color: var(--bad);
   }
 
   /* --- Подвал --- */

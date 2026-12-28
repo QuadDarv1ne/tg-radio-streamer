@@ -6,3 +6,4 @@
 /health    /.netlify/functions/health    200
 /stations  /stations.html                200
 /setup     /setup.html                   200
+/metrics   /metrics.html                 200

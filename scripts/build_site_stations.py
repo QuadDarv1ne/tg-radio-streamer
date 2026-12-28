@@ -2,7 +2,8 @@
 
 Запуск: .venv/Scripts/python.exe scripts/build_site_stations.py
 Пишет public/stations.js с массивом window.RADIO_STATIONS:
-[{title, genre, nativeAac}] — публичная страница, ссылки на потоки не раскрываем.
+[{id, title, genre, nativeAac}] — публичная страница, ссылки на потоки не раскрываем.
+id нужен сайту для переключения станции (POST /api/station принимает station_id).
 """
 
 from __future__ import annotations
@@ -24,7 +25,10 @@ HEADER = """\
 
 
 def main() -> None:
-    rows = [{"title": st.title, "genre": st.genre, "nativeAac": bool(st.native_aac)} for st in catalog_stations()]
+    rows = [
+        {"id": st.id, "title": st.title, "genre": st.genre, "nativeAac": bool(st.native_aac)}
+        for st in catalog_stations()
+    ]
     body = HEADER + "window.RADIO_STATIONS = " + json.dumps(rows, ensure_ascii=False, indent=2) + ";\n"
     OUT.write_text(body, encoding="utf-8")
     print(f"OK: {OUT} — {len(rows)} станций")

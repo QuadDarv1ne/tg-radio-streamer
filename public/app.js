@@ -161,25 +161,112 @@
   // ---------- каталог станций (stations.html) ----------
   const grid = document.getElementById("stations-grid");
   if (grid && Array.isArray(window.RADIO_STATIONS)) {
+    initStations();
+  }
+
+  function initStations() {
     const search = document.getElementById("station-search");
     const note = document.getElementById("stations-empty");
-    const render = (filter) => {
-      const q = (filter || "").trim().toLowerCase();
+    const card = document.getElementById("onair-card");
+    const targetSelect = document.getElementById("onair-target");
+    const favOnly = document.getElementById("onair-fav-only");
+    const state = document.getElementById("onair-state");
+    const tokenHint = document.getElementById("stations-token-hint");
+    const api = window.TGRadioApi;
+
+    // id станции → данные из /api/stations (избранное); каталог без API работает как раньше
+    const byId = new Map();
+    let filter = "";
+    let busy = false;
+
+    const setState = (text, cls) => {
+      if (!state) return;
+      state.textContent = text || "";
+      state.className = "onair-state" + (cls ? " " + cls : "");
+    };
+
+    const currentTarget = () => (targetSelect && targetSelect.value ? targetSelect.value : "");
+
+    const onAir = async (station) => {
+      const target = currentTarget();
+      if (!target) {
+        setState("выберите цель", "is-bad");
+        return;
+      }
+      if (busy) return;
+      const ok = window.confirm(`Включить «${station.title}» в эфир цели «${target}»?`);
+      if (!ok) return;
+      busy = true;
+      setState(`включаем «${station.title}»…`);
+      const res = await api.setStation(target, station.id);
+      busy = false;
+      if (res.ok) {
+        setState(`«${station.title}» — в эфире цели «${target}»`, "is-ok");
+        refreshTargets();
+      } else {
+        setState(res.error || "не получилось", "is-bad");
+      }
+    };
+
+    const onFavorite = async (station, button) => {
+      if (busy) return;
+      busy = true;
+      button.disabled = true;
+      const res = await api.toggleFavorite(station.id);
+      busy = false;
+      button.disabled = false;
+      if (res.ok) {
+        const fav = Array.isArray(res.data && res.data.favorites) ? res.data.favorites : [];
+        const marked = fav.includes(station.id);
+        station.favorite = marked;
+        button.textContent = marked ? "★" : "☆";
+        button.setAttribute("aria-pressed", String(marked));
+        button.classList.toggle("is-on", marked);
+        setState(marked ? `«${station.title}» в избранном` : `«${station.title}» убрана из избранного`);
+      } else {
+        setState(res.error || "не получилось", "is-bad");
+      }
+    };
+
+    const render = () => {
+      const q = filter.trim().toLowerCase();
       grid.replaceChildren();
       let shown = 0;
       for (const st of window.RADIO_STATIONS) {
+        const info = byId.get(st.id) || {};
+        const favorite = info.favorite != null ? info.favorite : Boolean(st.favorite);
+        if (favOnly && favOnly.checked && !favorite) continue;
         const line = `${st.title} ${st.genre}`.toLowerCase();
         if (q && !line.includes(q)) continue;
         shown += 1;
-        const card = document.createElement("article");
-        card.className = "station";
+
+        const entry = document.createElement("article");
+        entry.className = "station";
+
+        const head = document.createElement("div");
+        head.className = "station-head";
         const name = document.createElement("div");
         name.className = "station-name";
         name.textContent = st.title;
+        head.append(name);
+
+        if (api && api.hasToken()) {
+          const star = document.createElement("button");
+          star.type = "button";
+          star.className = "star-btn" + (favorite ? " is-on" : "");
+          star.textContent = favorite ? "★" : "☆";
+          star.title = favorite ? "Убрать из избранного" : "В избранное";
+          star.setAttribute("aria-pressed", String(favorite));
+          star.addEventListener("click", () => onFavorite(st, star));
+          head.append(star);
+        }
+        entry.append(head);
+
         const genre = document.createElement("div");
         genre.className = "station-genre";
         genre.textContent = st.genre;
-        card.append(name, genre);
+        entry.append(genre);
+
         if (st.nativeAac) {
           const tags = document.createElement("div");
           tags.className = "station-tags";
@@ -187,15 +274,69 @@
           tag.className = "tag is-aac";
           tag.textContent = "AAC без перекодирования";
           tags.append(tag);
-          card.append(tags);
+          entry.append(tags);
         }
-        grid.append(card);
+
+        if (api && api.hasToken()) {
+          const actions = document.createElement("div");
+          actions.className = "station-actions";
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "btn is-small";
+          btn.textContent = "В эфир";
+          btn.addEventListener("click", () => onAir(st));
+          actions.append(btn);
+          entry.append(actions);
+        }
+        grid.append(entry);
       }
       if (note) note.hidden = shown > 0;
     };
-    if (search) {
-      search.addEventListener("input", () => render(search.value));
-    }
-    render("");
+
+    const refreshTargets = async () => {
+      if (!targetSelect || !api) return;
+      const res = await api.status();
+      if (!res.ok) {
+        setState(res.error || "цели недоступны", "is-bad");
+        return;
+      }
+      const targets = Array.isArray(res.data.targets) ? res.data.targets : [];
+      const names = targets.map((t) => String(t.name || "")).filter(Boolean);
+      const previous = targetSelect.value;
+      targetSelect.replaceChildren();
+      for (const name of names) {
+        const opt = document.createElement("option");
+        opt.value = name;
+        opt.textContent = name;
+        targetSelect.append(opt);
+      }
+      if (previous && names.includes(previous)) targetSelect.value = previous;
+      setState(names.length ? "" : "цели не настроены", names.length ? null : "is-bad");
+    };
+
+    const loadCatalog = async () => {
+      if (!api || !api.hasToken()) {
+        if (tokenHint) tokenHint.hidden = false;
+        if (card) card.hidden = true;
+        render();
+        return;
+      }
+      if (tokenHint) tokenHint.hidden = true;
+      const res = await api.stations();
+      if (res.ok && Array.isArray(res.data.stations)) {
+        byId.clear();
+        for (const st of res.data.stations) byId.set(st.id, st);
+      }
+      if (card) card.hidden = false;
+      render();
+      await refreshTargets();
+    };
+
+    if (search) search.addEventListener("input", () => { filter = search.value; render(); });
+    if (favOnly) favOnly.addEventListener("change", render);
+    if (targetSelect) targetSelect.addEventListener("change", () => setState(""));
+
+    render();
+    loadCatalog();
   }
 })();

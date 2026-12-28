@@ -77,6 +77,10 @@ class Controller(ABC):
     @abstractmethod
     async def toggle_favorite(self, station_id: str) -> dict[str, Any]: ...
 
+    @abstractmethod
+    async def metrics_text(self) -> str:
+        """Тело /metrics воркера в формате Prometheus (text exposition)."""
+
 
 class LocalController(Controller):
     """Бот и стример в одном процессе (run_local.py) — прямые вызовы воркера."""
@@ -136,7 +140,12 @@ class LocalController(Controller):
         return self._worker.favorites_snapshot()
 
     async def toggle_favorite(self, station_id: str) -> dict[str, Any]:
-        return await self._call(self._worker.toggle_favorite, station_id)
+        return self._worker.toggle_favorite(station_id)
+
+    async def metrics_text(self) -> str:
+        from streamer.metrics import render_prometheus
+
+        return render_prometheus(self._worker.status())
 
 
 class RemoteController(Controller):
@@ -236,6 +245,19 @@ class RemoteController(Controller):
     async def toggle_favorite(self, station_id: str) -> dict[str, Any]:
         return await self._request("POST", "/favorites/toggle", {"id": station_id})
 
+    async def metrics_text(self) -> str:
+        """GET /metrics — текст Prometheus, а не JSON, поэтому отдельный запрос."""
+        url = self._base + "/metrics"
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.get(url, headers=self._headers, timeout=self._timeout) as resp:
+                    text = await resp.text()
+                    if resp.status == 200:
+                        return text
+                    raise ControllerError(format_worker_http_error(resp.status, text[:200], self._base))
+        except (TimeoutError, aiohttp.ClientError) as exc:
+            raise ControllerError(f"воркер недоступен ({url}): {exc.__class__.__name__}") from exc
+
 
 class OfflineController(Controller):
     """CONTROL_URL не задан: бот отвечает, но управлять нечем."""
@@ -290,6 +312,9 @@ class OfflineController(Controller):
         return []
 
     async def toggle_favorite(self, station_id: str) -> dict[str, Any]:
+        raise ControllerError(self.MESSAGE)
+
+    async def metrics_text(self) -> str:
         raise ControllerError(self.MESSAGE)
 
 

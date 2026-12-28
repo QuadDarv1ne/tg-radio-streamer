@@ -985,6 +985,7 @@ class StreamerWorker:
         eff_mode, _, cover_id = self._resolved_cover()
         return {
             "ok": True,
+            "version": __version__,
             "source": self.source,
             "video_mode": eff_mode,
             "cover_station": cover_id,

@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Метрики — tg-radio-streamer</title>
+<meta name="description" content="Метрики Prometheus стримера: эфиры, ресурсы сервера, экспорт для скрейпинга.">
+<link rel="stylesheet" href="styles.css?v=5">
+<script src="api.js?v=5" defer></script>
+<script src="metrics.js?v=5" defer></script>
+<script src="app.js?v=5" defer></script>
+</head>
+<body>
+<header class="site-header">
+  <div class="header-inner">
+    <a class="site-logo" href="index.html">📻 tg-radio-streamer</a>
+    <nav class="site-nav" aria-label="Основная навигация">
+      <button class="menu-button" type="button" popovertarget="site-menu" popovertargetaction="toggle" aria-controls="site-menu">
+        <span class="menu-icon" aria-hidden="true">☰</span> Меню
+      </button>
+      <ul id="site-menu" class="site-menu" popover="auto">
+        <li><a href="index.html">Главная</a></li>
+        <li><a href="stations.html">Станции</a></li>
+        <li><a href="metrics.html">Метрики</a></li>
+        <li><a href="setup.html">Настройка</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <section class="hero">
+    <h1>Метрики</h1>
+    <p class="lead">Показатели воркера в формате Prometheus: эфиры, рестарты, ресурсы сервера.
+    Данные берутся с <code>/api/metrics</code> — тот же текст можно скрейпить.</p>
+  </section>
+
+  <section class="card token-card" aria-labelledby="token-title">
+    <h2 id="token-title">🔑 Доступ</h2>
+    <p class="card-note">Токен управления вводится один раз и хранится только в этом браузере.
+    Без него API отвечает 401, а страницы показывают «нет данных».</p>
+    <div class="token-row">
+      <label class="visually-hidden" for="token-input">Токен управления</label>
+      <input class="text-input" type="password" id="token-input" autocomplete="off"
+             spellcheck="false" placeholder="X-Control-Token">
+      <button class="btn" type="button" id="token-reveal" aria-pressed="false">Показать</button>
+      <button class="btn is-primary" type="button" id="token-save">Сохранить</button>
+      <button class="btn" type="button" id="token-clear">Убрать</button>
+    </div>
+    <p class="token-state" id="token-state" aria-live="polite">Проверяем…</p>
+  </section>
+
+  <section class="summary-block" aria-label="Сводка">
+    <div class="metric-grid" id="metric-cards">
+      <div class="metric"><span class="metric-label">Эфиры</span><span class="metric-value" id="m-streams">—</span></div>
+      <div class="metric"><span class="metric-label">Целей</span><span class="metric-value" id="m-targets">—</span></div>
+      <div class="metric"><span class="metric-label">Uptime</span><span class="metric-value" id="m-uptime">—</span></div>
+      <div class="metric"><span class="metric-label">Версия</span><span class="metric-value" id="m-version">—</span></div>
+      <div class="metric"><span class="metric-label">Кодировщик</span><span class="metric-value" id="m-encoder">—</span></div>
+      <div class="metric"><span class="metric-label">Источник</span><span class="metric-value" id="m-source">—</span></div>
+    </div>
+    <p class="card-note" id="metrics-note" aria-live="polite"></p>
+  </section>
+
+  <section class="card" aria-labelledby="resources-title">
+    <h2 id="resources-title">📈 Ресурсы сервера</h2>
+    <p class="card-note">История копится в этом браузере (последние часы) и нужна только для
+    наглядности — источник истины остаётся у Prometheus.</p>
+    <div class="spark-grid">
+      <div class="spark">
+        <div class="spark-head"><span>CPU</span><span class="spark-value" id="sp-cpu-val">—</span></div>
+        <canvas class="spark-canvas" id="sp-cpu" height="48" aria-label="Динамика CPU"></canvas>
+      </div>
+      <div class="spark">
+        <div class="spark-head"><span>Память</span><span class="spark-value" id="sp-ram-val">—</span></div>
+        <canvas class="spark-canvas" id="sp-ram" height="48" aria-label="Динамика памяти"></canvas>
+      </div>
+      <div class="spark">
+        <div class="spark-head"><span>Диск</span><span class="spark-value" id="sp-disk-val">—</span></div>
+        <canvas class="spark-canvas" id="sp-disk" height="48" aria-label="Динамика диска"></canvas>
+      </div>
+    </div>
+    <dl class="res-list" id="res-list"></dl>
+  </section>
+
+  <section class="card" aria-labelledby="targets-title">
+    <div class="card-head">
+      <h2 id="targets-title">📡 Цели</h2>
+      <div class="card-actions">
+        <button class="btn" type="button" id="refresh-btn">Обновить</button>
+        <label class="check"><input type="checkbox" id="auto-refresh" checked> автообновление</label>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table class="data-table" id="targets-table">
+        <thead>
+          <tr>
+            <th scope="col">Цель</th>
+            <th scope="col">Состояние</th>
+            <th scope="col">Аптайм</th>
+            <th scope="col">Рестарты</th>
+            <th scope="col">Пресет</th>
+          </tr>
+        </thead>
+        <tbody id="targets-body">
+          <tr><td colspan="5" class="empty-cell">Нет данных</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card" aria-labelledby="export-title">
+    <h2 id="export-title">🧾 Экспорт Prometheus</h2>
+    <p class="card-note">Тот же текст отдаёт воркер по адресу <code>/metrics</code>, а сайт —
+    по <code>/api/metrics</code> (с токеном). Строки можно скрейпить или вставить в Grafana.</p>
+    <div class="card-actions">
+      <button class="btn" type="button" id="copy-metrics">Скопировать</button>
+      <label class="check"><input type="checkbox" id="show-raw"> показать служебные комментарии</label>
+    </div>
+    <textarea class="metrics-raw" id="metrics-raw" readonly rows="12" spellcheck="false"
+              aria-label="Текст метрик Prometheus"></textarea>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="footer-inner">
+    <span>Дуплей Максим Игоревич - Dupley Maxim Igorevich (maestro7it, quadd4rv1n7)</span>
+    <a href="https://github.com/QuadDarv1ne/tg-radio-streamer">GitHub</a>
+  </div>
+</footer>
+</body>
+</html>

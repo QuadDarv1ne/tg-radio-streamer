@@ -5,9 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Станции — tg-radio-streamer</title>
 <meta name="description" content="Каталог радиостанций стримера: потоки, жанры, AAC-качество.">
-<link rel="stylesheet" href="styles.css?v=4">
-<script src="stations.js?v=4" defer></script>
-<script src="app.js?v=4" defer></script>
+<link rel="stylesheet" href="styles.css?v=5">
+<script src="api.js?v=5" defer></script>
+<script src="stations.js?v=5" defer></script>
+<script src="app.js?v=5" defer></script>
 </head>
 <body>
 <header class="site-header">
@@ -20,6 +21,7 @@
       <ul id="site-menu" class="site-menu" popover="auto">
         <li><a href="index.html">Главная</a></li>
         <li><a href="stations.html">Станции</a></li>
+        <li><a href="metrics.html">Метрики</a></li>
         <li><a href="setup.html">Настройка</a></li>
       </ul>
     </nav>
@@ -29,14 +31,36 @@
 <main>
   <section class="hero">
     <h1>Каталог станций</h1>
-    <p class="lead">Потоки, которые воркер может взять в эфир. Выбор станции — в боте:
-    команда <code>/stations</code> или кнопки на экране эфира. Избранное помечается звёздочкой ★.</p>
+    <p class="lead">Потоки, которые воркер может взять в эфир. Включить станцию можно
+    с этой страницы (нужен токен управления) или в боте: команда <code>/stations</code>.
+    Избранное помечается звёздочкой ★.</p>
     <search>
       <label class="visually-hidden" for="station-search">Поиск станции</label>
       <input class="search-box" type="search" id="station-search" placeholder="Поиск: название или жанр…"
              autocomplete="off">
     </search>
   </section>
+
+  <section class="card onair-card" id="onair-card" hidden>
+    <div class="card-head">
+      <h2>📡 В эфир</h2>
+      <div class="card-actions">
+        <label class="check"><input type="checkbox" id="onair-fav-only"> только избранные</label>
+      </div>
+    </div>
+    <p class="card-note">Кнопка «В эфир» у станции меняет источник у выбранной цели —
+    воркер перезапустит поток (занимает несколько секунд).</p>
+    <div class="onair-row">
+      <label for="onair-target">Цель</label>
+      <select id="onair-target" class="text-input"></select>
+    </div>
+    <p class="onair-state" id="onair-state" aria-live="polite"></p>
+  </section>
+
+  <p class="card-note" id="stations-token-hint" hidden>
+    Чтобы включать станции с сайта, нужен токен управления — его вводят на странице
+    <a class="text-link" href="metrics.html">Метрики</a>.
+  </p>
 
   <div class="stations-grid" id="stations-grid"></div>
   <p class="empty-note" id="stations-empty" hidden>Ничего не нашлось — попробуйте другой запрос.</p>

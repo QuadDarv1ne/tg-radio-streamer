@@ -4,7 +4,8 @@
     { "source": "/webhook", "destination": "/api/index" },
     { "source": "/health", "destination": "/api/index" },
     { "source": "/stations", "destination": "/stations.html" },
-    { "source": "/setup", "destination": "/setup.html" }
+    { "source": "/setup", "destination": "/setup.html" },
+    { "source": "/metrics", "destination": "/metrics.html" }
   ],
   "functions": {
     "api/index.py": {
