@@ -1,0 +1,8 @@
+# Тяжёлые локальные каталоги — в бандл Vercel не нужны (лимит функции 225 МБ)
+.tilda_tmp
+.venv
+.git
+.pytest_tmp
+.pytest_cache
+.ruff_cache
+__pycache__
