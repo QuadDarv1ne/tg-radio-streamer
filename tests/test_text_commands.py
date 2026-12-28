@@ -111,3 +111,57 @@ def test_prefixed_unknown_command_is_not_dispatched() -> None:
 def test_command_with_bot_username_suffix() -> None:
     reply = handle_text_command("/start@my_radio_bot", None)
     assert "Привет" in reply.text
+
+def test_logs_hint_uses_real_target_name_sync() -> None:
+    """Sync-путь (Netlify): /logs без аргумента показывает реальную цель воркера."""
+    st = {"targets": [{"name": "hizhina"}, {"name": "zametki"}]}
+    ctrl = MagicMock(spec=SyncRemoteController)
+    ctrl.status.return_value = st
+    reply = handle_text_command("/logs", ctrl)
+    assert "/logs hizhina" in reply.text
+    assert "tg-main" not in reply.text
+
+
+def test_access_text_shows_token_only_to_admins(monkeypatch) -> None:
+    """Токен управления в «🔑 Доступ» виден только админам из ADMIN_IDS."""
+    monkeypatch.setenv("ADMIN_IDS", "7300693178, 7261037954")
+    monkeypatch.setenv("CONTROL_TOKEN", "sekret-token-abc")
+    from bot.text_commands import access_text
+
+    # админ видит токен
+    for uid in (7300693178, 7261037954):
+        text = access_text(uid)
+        assert "sekret-token-abc" in text
+    # не-админ и аноним — только инструкция
+    for uid in (111, None):
+        text = access_text(uid)
+        assert "sekret-token-abc" not in text
+        assert "Доступ к сайту" in text
+
+
+def test_access_text_no_admins_means_no_token(monkeypatch) -> None:
+    """Пустой ADMIN_IDS — токен никому: иначе бот без фильтра отдавал бы ключ каждому."""
+    monkeypatch.setenv("ADMIN_IDS", "")
+    monkeypatch.setenv("CONTROL_TOKEN", "sekret-token-abc")
+    from bot.text_commands import access_text
+
+    assert "sekret-token-abc" not in access_text(7300693178)
+
+
+def test_access_text_no_token_no_leak(monkeypatch) -> None:
+    """CONTROL_TOKEN пуст — показывать нечего, инструкция без токена."""
+    monkeypatch.setenv("ADMIN_IDS", "7300693178")
+    monkeypatch.setenv("CONTROL_TOKEN", "")
+    from bot.text_commands import access_text
+
+    assert "Ваш токен" not in access_text(7300693178)
+
+
+def test_handle_callback_acc_passes_user_id(monkeypatch) -> None:
+    """Sync-путь: handle_callback прокидывает user_id в access_text."""
+    monkeypatch.setenv("ADMIN_IDS", "7261037954")
+    monkeypatch.setenv("CONTROL_TOKEN", "sekret-token-abc")
+    reply_admin = handle_callback("acc", None, user_id=7261037954)
+    assert "sekret-token-abc" in reply_admin.text
+    reply_stranger = handle_callback("acc", None, user_id=1)
+    assert "sekret-token-abc" not in reply_stranger.text

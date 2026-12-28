@@ -74,7 +74,7 @@ def _from_callback(
             callback_alert=True,
         )
     try:
-        reply = handle_callback(cb.get("data") or "", ctrl)
+        reply = handle_callback(cb.get("data") or "", ctrl, user_id=user_id)
     except (ControlSyncError, ValueError) as exc:
         reply = BotReply(f"⚠️ {exc}")
     return SyncUpdateAction(

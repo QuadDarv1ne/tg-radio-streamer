@@ -126,3 +126,77 @@ def test_format_status_renders_all_target_states() -> None:
 def test_format_status_no_targets() -> None:
     text = format_status({"source": "s", "video_mode": "none", "worker_uptime": 0, "targets": []})
     assert "Целей нет" in text
+
+def test_on_error_telegram_network_error_not_internal() -> None:
+    """Сетевой сбой до api.telegram.org — не «внутренняя ошибка»: /summary падал
+    с пугающим текстом, хотя сама команда посчиталась нормально."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from aiogram.exceptions import TelegramNetworkError
+    from bot.handlers import on_error
+
+    class _Message:
+        def __init__(self) -> None:
+            self.answers: list[str] = []
+
+        async def answer(self, text: str, **kwargs) -> None:
+            self.answers.append(text)
+
+    msg = _Message()
+    event = SimpleNamespace(
+        exception=TelegramNetworkError(method=None, message="Connection reset by peer"),
+        update=SimpleNamespace(message=msg, callback_query=None),
+    )
+    asyncio.run(on_error(event))
+    assert msg.answers, "пользователь должен получить ответ"
+    assert "Telegram временно недоступен" in msg.answers[0]
+    assert "Внутренняя ошибка" not in msg.answers[0]
+
+
+def test_on_error_generic_still_internal() -> None:
+    import asyncio
+    from types import SimpleNamespace
+
+    from bot.handlers import on_error
+
+    class _Message:
+        def __init__(self) -> None:
+            self.answers: list[str] = []
+
+        async def answer(self, text: str, **kwargs) -> None:
+            self.answers.append(text)
+
+    msg = _Message()
+    event = SimpleNamespace(
+        exception=RuntimeError("boom"),
+        update=SimpleNamespace(message=msg, callback_query=None),
+    )
+    asyncio.run(on_error(event))
+    assert "Внутренняя ошибка" in msg.answers[0]
+
+
+def test_cmd_logs_hint_uses_real_target_name() -> None:
+    """Подсказка /logs подставляет реальную цель воркера, а не выдуманную tg-main."""
+    import asyncio
+
+    from bot.handlers import cmd_logs
+
+    class _Message:
+        def __init__(self) -> None:
+            self.answers: list[str] = []
+
+        async def answer(self, text: str, **kwargs) -> None:
+            self.answers.append(text)
+
+    class _Controller:
+        async def status(self) -> dict:
+            return {"targets": [{"name": "hizhina"}, {"name": "zametki"}]}
+
+    class _Command:
+        args = ""
+
+    msg = _Message()
+    asyncio.run(cmd_logs(msg, _Command(), _Controller()))
+    assert "/logs hizhina" in msg.answers[0]
+    assert "tg-main" not in msg.answers[0]

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import html
+import os
 
 from streamer.version import __version__
 
@@ -41,6 +42,31 @@ ACCESS_TEXT = (
     "⚠️ Токен не публиковать и не пересылать в открытом виде: он даёт "
     "управление эфирами любому, у кого он есть."
 )
+
+
+def _admin_ids() -> set[int]:
+    # split_ids молча пропускает мусорные части — иначе фильтр токена падал бы на каждом апдейте
+    from .config import split_ids
+
+    return split_ids(os.getenv("ADMIN_IDS", ""))
+
+
+def access_text(user_id: int | None) -> str:
+    """Ответ «🔑 Доступ»: инструкция + сам токен, но только администраторам.
+
+    Токен управления даёт любой доступ к эфирам, поэтому показываем его лишь
+    администраторам из ADMIN_IDS (если список пуст — никому: иначе бот без
+    фильтра отдывал бы ключ каждому, кто напишет).
+    """
+    admins = _admin_ids()
+    token = (os.getenv("CONTROL_TOKEN") or "").strip()
+    if not admins or user_id is None or user_id not in admins or not token:
+        return ACCESS_TEXT
+    return (
+        ACCESS_TEXT
+        + "\n\n<b>Ваш токен управления</b> (только для администраторов):\n"
+        + f"<code>{html.escape(token)}</code>"
+    )
 
 HELP_TEXT = (
     "Я стримлю интернет-радио в Telegram-эфир, VK и любые RTMP-цели через FFmpeg 24/7.\n\n"
@@ -180,7 +206,18 @@ def handle_text_command(text: str, ctrl: SyncRemoteController | None) -> BotRepl
     if command == "/logs":
         parts = arg.split()
         if not parts:
-            return BotReply("Формат: <code>/logs имя_цели</code> или <code>/logs имя 30</code> (до 50 строк)")
+            names: list[str] = []
+            if ctrl is not None:
+                try:
+                    names = [str(t.get("name")) for t in ctrl.status().get("targets", []) if t.get("name")]
+                except ControlSyncError:
+                    names = []
+            example = names[0] if names else "tg-main"
+            return BotReply(
+                "Формат: <code>/logs имя_цели</code>\n"
+                f"Пример: <code>/logs {example}</code>\n"
+                f"Можно указать число строк: <code>/logs {example} 30</code> (до 50 строк)"
+            )
         name = parts[0]
         check_name(name)
         lines = 20

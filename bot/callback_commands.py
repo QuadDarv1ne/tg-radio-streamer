@@ -19,7 +19,7 @@ from .station_select import format_source_picked, stations_picker_text
 from .stations import STATION_BY_ID
 from .status_format import format_status
 from .target_settings import format_preset_applied, format_target_settings, format_target_source_applied
-from .text_commands import ACCESS_TEXT, require_controller
+from .text_commands import access_text, require_controller
 from .validation import check_name
 
 
@@ -42,12 +42,13 @@ def _stations_reply(ctrl: SyncRemoteController | None, page: int = 0) -> BotRepl
     )
 
 
-def handle_callback(data: str, ctrl: SyncRemoteController | None) -> BotReply:
+def handle_callback(data: str, ctrl: SyncRemoteController | None, user_id: int | None = None) -> BotReply:
     data = (data or "").strip()
     if data == "stat":
         return BotReply(_status_text(ctrl), main_keyboard())
     if data == "acc":
-        return BotReply(ACCESS_TEXT, main_keyboard())
+        # user_id нужен, чтобы показать токен управления только администраторам
+        return BotReply(access_text(user_id), main_keyboard())
     if data == "sum":
         return BotReply(format_metrics_summary(_status_dict(ctrl)), main_keyboard())
     if data == "rld":

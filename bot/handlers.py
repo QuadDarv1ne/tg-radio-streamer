@@ -6,7 +6,7 @@ import logging
 import os
 
 from aiogram import Bot, Dispatcher, F, Router
-from aiogram.exceptions import TelegramBadRequest
+from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError
 from aiogram.filters import BaseFilter, Command, CommandObject, CommandStart
 from aiogram.types import (
     BotCommand,
@@ -226,9 +226,16 @@ async def cmd_probe_stations(message: Message, controller: Controller) -> None:
 async def cmd_logs(message: Message, command: CommandObject, controller: Controller) -> None:
     parts = (command.args or "").split()
     if len(parts) < 1:
+        try:
+            st = await controller.status()
+            names = [str(t.get("name")) for t in st.get("targets", []) if t.get("name")]
+        except (ControllerError, ValueError):
+            names = []
+        example = names[0] if names else "tg-main"
         await message.answer(
-            "Формат: <code>/logs имя_цели</code>\nПример: <code>/logs tg-main</code>\n"
-            "Можно указать число строк: <code>/logs tg-main 30</code> (максимум 50)."
+            "Формат: <code>/logs имя_цели</code>\n"
+            f"Пример: <code>/logs {example}</code>\n"
+            f"Можно указать число строк: <code>/logs {example} 30</code> (максимум 50)."
         )
         return
     name = parts[0]
@@ -277,10 +284,13 @@ async def cb_status(cb: CallbackQuery, controller: Controller) -> None:
 
 
 async def cb_access(cb: CallbackQuery) -> None:
-    from .text_commands import ACCESS_TEXT
+    from .text_commands import access_text
 
+    user = getattr(cb, "from_user", None)
+    user_id = getattr(user, "id", None)
     if cb.message:
-        await _edit_or_answer(cb.message, ACCESS_TEXT, main_keyboard())
+        # токен управления показываем только администраторам из ADMIN_IDS
+        await _edit_or_answer(cb.message, access_text(user_id), main_keyboard())
     await cb.answer()
 
 
@@ -631,6 +641,11 @@ async def on_error(event: ErrorEvent) -> bool:
     exc = event.exception
     if isinstance(exc, (ControllerError, ValueError)):
         text = f"⚠️ {exc}"
+    elif isinstance(exc, TelegramNetworkError):
+        # Сеть до api.telegram.org моргнула (Connection reset) — команда не виновата.
+        # Не пугаем «внутренней ошибкой» и не шлём полный трейс в лог.
+        log.warning("Telegram недоступен при ответе: %s", exc)
+        text = "⚠️ Telegram временно недоступен — повторите команду через несколько секунд."
     else:
         log.error(
             "Ошибка обработки апдейта",
