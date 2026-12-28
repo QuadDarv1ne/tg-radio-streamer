@@ -26,6 +26,7 @@ from pydantic import BaseModel
 from .asyncio_util import install_windows_asyncio_log_filter, install_windows_proactor_exception_handler
 from .config import WorkerConfig
 from .data_backup import backup_data_dir
+from .events import EventLog, record
 from .favorites import load_favorites, save_favorites, toggle_favorite
 from .ffmpeg import build_args, detect_encoders, probe_encoder_works, resolve_video_encoder
 from .fs_util import file_mtime
@@ -246,6 +247,8 @@ class StreamerWorker:
         self._cover_cache: tuple[float, tuple[str, str, str | None]] | None = None
         self._image_size_cache: dict[str, tuple[float, float, tuple[int, int] | None]] = {}
         self._resources_cache: tuple[float, dict[str, Any]] | None = None
+        # журнал событий: падения/ротации/смены станций — история для /events
+        self.events = EventLog(cfg.data_dir)
 
     def _resolved_cover(self, *, ttl: float = 5.0, source: str = "") -> tuple[str, str, str | None]:
         """resolve_video_cover с TTL-кэшем: /health и /metrics дёргают его часто,
@@ -312,6 +315,7 @@ class StreamerWorker:
             detail,
             fallback,
         )
+        record(self.events, "fallback", f"{self.source} → {fallback} ({detail})")
         self.source = fallback
         self._save_source(fallback)
         st = station_for_source(fallback) or default_station()
@@ -592,6 +596,11 @@ class StreamerWorker:
                     len(rows),
                     extra,
                 )
+                record(
+                    self.events,
+                    "probe_result",
+                    f"{len(rows) - result.get('failures', 0)}/{len(rows)} доступны{extra}",
+                )
             except Exception:  # noqa: BLE001
                 log.exception("Ошибка автопроверки станций")
             await asyncio.sleep(interval)
@@ -736,6 +745,7 @@ class StreamerWorker:
                 self.store.set_enabled(target.name, True)
             await self._sync_enabled_streams(force=False)
             self._sync_data_mtimes()
+            record(self.events, "start_all")
             return self.status()
         self._validate_name(name)
         self._get_or_raise(name)
@@ -744,6 +754,7 @@ class StreamerWorker:
         need_fanout = self.cfg.ffmpeg_fanout and len(enabled) >= 2
         await self._sync_enabled_streams(force=need_fanout)
         self._sync_data_mtimes()
+        record(self.events, "start_one", name=name)
         return self.status()
 
     async def stop(self, name: str | None = None) -> dict[str, Any]:
@@ -760,6 +771,7 @@ class StreamerWorker:
                 await proc.stop()
                 await proc.release()
             self.processes.clear()
+            record(self.events, "stop_all")
         else:
             self._validate_name(name)
             self.store.set_enabled(name, False)
@@ -771,6 +783,7 @@ class StreamerWorker:
                 if proc:
                     await proc.stop()
                     await proc.release()
+            record(self.events, "stop_one", name=name)
         self._sync_data_mtimes()
         return self.status()
 
@@ -793,6 +806,7 @@ class StreamerWorker:
             except OSError:
                 log.warning("[%s] не удалось сделать бэкап перед изменением цели", name, exc_info=True)
         self.store.upsert(name, url, enabled=existed.enabled if existed else True)
+        record(self.events, "key_rotate" if existed else "target_add", mask_url(url), name=name)
         if existed and existed.enabled:
             await self._sync_enabled_streams(force=True)
             self.notifier.notify(
@@ -808,6 +822,7 @@ class StreamerWorker:
         await self.stop(name)
         self.store.remove(name)
         self.processes.pop(name, None)
+        record(self.events, "target_remove", name=name)
         self._sync_data_mtimes()
         return self.status()
 
@@ -826,6 +841,7 @@ class StreamerWorker:
         if target.preset == preset:
             return self.status()
         self.store.set_preset(name, preset)
+        record(self.events, "preset_change", preset or "глобальные настройки", name=name)
         if target.enabled:
             await self._sync_enabled_streams(force=True)
         self._sync_data_mtimes()
@@ -856,6 +872,12 @@ class StreamerWorker:
         assert target is not None
         self.store.set_source_for(name, url)
         self._cover_cache = None
+        record(
+            self.events,
+            "source_change",
+            f"{mask_url(url) if url else 'общий источник воркера'}",
+            name=name,
+        )
         if target.enabled:
             await self._sync_enabled_streams(force=True)
         self._sync_data_mtimes()
@@ -893,6 +915,7 @@ class StreamerWorker:
         for name in names:
             self.store.set_source_for(name, url)
         self._cover_cache = None
+        record(self.events, "source_change", mask_url(url) if url else "общий источник воркера", name=platform)
         await self._sync_enabled_streams(force=True)
         self._sync_data_mtimes()
         return self.status()
@@ -916,6 +939,7 @@ class StreamerWorker:
         picked = station_for_source(url)
         self._save_source_station(picked.id if picked else "")
         self._cover_cache = None  # новая станция — новая обложка без TTL-задержки
+        record(self.events, "source_change", mask_url(url), name="worker")
         await self._sync_enabled_streams(force=True)
         self._sync_data_mtimes()
         return self.status()
@@ -923,6 +947,9 @@ class StreamerWorker:
     def station_health_snapshot(self) -> dict[str, Any]:
         health = load_health(self.cfg.data_dir)
         return {"ok": True, "health": health}
+
+    def events_snapshot(self, count: int = 20) -> list[dict[str, Any]]:
+        return self.events.recent(count)
 
     def favorites_snapshot(self) -> list[str]:
         return load_favorites(self.cfg.data_dir)
@@ -981,6 +1008,7 @@ class StreamerWorker:
             await self._sync_enabled_streams(force=True)
 
         log.info("Конфигурация перечитана с диска")
+        record(self.events, "reload")
         self._sync_data_mtimes()
         return self.status()
 
@@ -1110,6 +1138,7 @@ class StreamerWorker:
                         f"up:{n}",
                         f"🟢 Цель <b>{n}</b>: поток стабилен после сбоя.",
                     )
+                record(self.events, "stream_ok", name=", ".join(names))
             return
 
         if proc is not None and not proc.stop_requested:
@@ -1128,6 +1157,7 @@ class StreamerWorker:
                 proc.restarts,
                 detail,
             )
+            record(self.events, "stream_down", f"код {exit_code}{detail}", name=", ".join(names))
             for n in names:
                 self.notifier.notify(
                     f"down:{n}",
@@ -1156,6 +1186,7 @@ class StreamerWorker:
             except ValueError as exc:
                 self._last_spawn[head.name] = now
                 self._backoff[head.name] = min(wait * 2 if wait else 5.0, self.cfg.restart_backoff_max)
+                record(self.events, "stream_spawn_fail", str(exc), name=", ".join(names))
                 for n in names:
                     self.notifier.notify(
                         f"spawn:{n}",
@@ -1264,6 +1295,10 @@ class StreamerWorker:
         @app.get("/stations/health")
         async def stations_health() -> dict:
             return self.station_health_snapshot()
+
+        @app.get("/events")
+        async def events(count: int = Query(20, ge=1, le=200)) -> dict:
+            return {"ok": True, "events": self.events_snapshot(count)}
 
         @app.post("/stations/probe")
         async def stations_probe() -> dict:

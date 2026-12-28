@@ -85,6 +85,17 @@ def add_site_routes(app, cfg, controller: Controller) -> None:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         return PlainTextResponse(body, media_type="text/plain; version=0.0.4; charset=utf-8")
 
+    @router.get("/events")
+    async def events(request: Request, count: int = 20) -> dict:
+        token_ok(request)
+        worker_ready()
+        count = max(1, min(count, 200))
+        try:
+            rows = await controller.events(count)
+        except ControllerError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        return {"ok": True, "events": rows}
+
     @router.get("/stations")
     async def stations(request: Request) -> dict:
         token_ok(request)

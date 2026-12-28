@@ -71,6 +71,10 @@ class FakeController(Controller):
     async def station_health(self) -> dict[str, Any]:
         raise NotImplementedError
 
+    async def events(self, count: int = 20) -> list[dict[str, Any]]:
+        self.calls.append(("events", (count,)))
+        return [{"ts": 1, "kind": "reload", "name": "", "detail": ""}]
+
     async def probe_stations(self) -> dict[str, Any]:
         raise NotImplementedError
 

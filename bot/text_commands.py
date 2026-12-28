@@ -9,6 +9,7 @@ from streamer.version import __version__
 
 from .catalog_health import effective_catalog_stations_from_health, sync_station_health
 from .control_sync import ControlSyncError, SyncRemoteController
+from .events_format import format_events
 from .keyboards import main_keyboard, stations_keyboard, targets_keyboard
 from .log_format import format_target_log
 from .metrics_format import format_metrics_summary
@@ -95,7 +96,8 @@ HELP_TEXT = (
     "/radio — список станций с кнопками (или кнопка «Радиостанции»)\n"
     "/source — сменить радио по id: <code>/source rp_main</code> или URL\n"
     "/logs — хвост лога цели: <code>/logs имя</code> или <code>/logs имя 30</code>\n"
-    "/summary — краткая сводка (эфиры, рестарты, uptime)\n"
+    "/summary — краткая сводка: сколько целей в эфире, сумма рестартов, uptime\n"
+    "/events — журнал событий: падения, ротации ключей, смены станций (админы)\n"
     "/reload — перечитать targets.json и source.txt с диска\n"
     "/probe — smoke-test каталога станций на воркере (админы)\n"
     "🔑 Доступ — как получить токен для сайта (кнопка в меню)\n\n"
@@ -197,6 +199,13 @@ def handle_text_command(text: str, ctrl: SyncRemoteController | None) -> BotRepl
         st = ctrl.status() if ctrl else _offline_status()
         return BotReply(format_metrics_summary(st), main_keyboard())
 
+    if command == "/events":
+        c = require_controller(ctrl)
+        count = 20
+        if arg.isdigit():
+            count = min(int(arg), 200)
+        return BotReply(format_events(c.events(count)), main_keyboard())
+
     if command == "/version":
         return BotReply(f"📻 tg-radio-streamer <code>{__version__}</code>", main_keyboard())
 
@@ -272,5 +281,5 @@ def handle_text_command(text: str, ctrl: SyncRemoteController | None) -> BotRepl
 
     return BotReply(
         "Неизвестная команда. Доступны: /start, /help, /status, /targets, "
-        "/play, /stop, /add, /remove, /radio, /source, /logs, /summary, /reload, /probe."
+        "/play, /stop, /add, /remove, /radio, /source, /logs, /summary, /events, /reload, /probe."
     )

@@ -137,9 +137,10 @@ powershell -ExecutionPolicy Bypass -File scripts\start_laptop.ps1
 | `/source …` | сменить радио по id (`rp_main`, `evropa_plus`, …) или прямой URL. Сохраняется в `data/source.txt` |
 | `/logs имя [N]` | последние N строк лога ffmpeg цели (по умолчанию 20, максимум 50) — удобно при диагностике RTMP |
 | `/summary` | краткая сводка: сколько целей в эфире, сумма рестартов, uptime (Prometheus — `GET /metrics` на воркере) |
+| `/events [N]` | журнал событий: падения и восстановления эфиров, ротации ключей, смены станций (до 200 последних) |
 | `/reload` | перечитать `data/targets.json` и `data/source.txt` с диска и подогнать ffmpeg (если правили файлы вручную) |
 
-Кнопки: «Запустить всё / Остановить всё / Статус / Цели / Сводка / С диска / Радиостанции».
+Кнопки: «Запустить всё / Остановить всё / Статус / Цели / Сводка / События / Доступ / С диска / Радиостанции».
 
 **Retune FM ([каталог](https://retunefm.com/radio)):** можно подставить **ссылку на страницу станции**, не только прямой stream — бот и воркер сами достанут URL из страницы (как для Denon/Marantz):
 
@@ -389,6 +390,7 @@ tg-radio-streamer/
 ├── streamer/
 │   ├── config.py             # переменные окружения воркера
 │   ├── targets.py            # targets.json (цели, переживает перезапуски)
+│   ├── events.py             # журнал событий (data/events.json: падения, ротации, смены)
 │   ├── ffmpeg.py             # сборка аргументов ffmpeg
 │   ├── notify.py             # уведомления админам через Bot API
 │   └── worker.py             # процессы + watchdog + control API (python -m streamer.worker)

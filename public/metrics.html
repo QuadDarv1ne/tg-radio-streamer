@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Метрики — tg-radio-streamer</title>
 <meta name="description" content="Метрики Prometheus стримера: эфиры, ресурсы сервера, экспорт для скрейпинга.">
-<link rel="stylesheet" href="styles.css?v=7">
-<script src="api.js?v=7" defer></script>
-<script src="metrics.js?v=7" defer></script>
-<script src="app.js?v=7" defer></script>
+<link rel="stylesheet" href="styles.css?v=8">
+<script src="api.js?v=8" defer></script>
+<script src="metrics.js?v=8" defer></script>
+<script src="app.js?v=8" defer></script>
 </head>
 <body>
 <header class="site-header">
@@ -109,6 +109,20 @@
         </tbody>
       </table>
     </div>
+  </section>
+
+  <section class="card" aria-labelledby="events-title">
+    <div class="card-head">
+      <h2 id="events-title">🗂 Журнал событий</h2>
+      <div class="card-actions">
+        <button class="btn" type="button" id="events-refresh">Обновить</button>
+      </div>
+    </div>
+    <p class="card-note">Падения и восстановления эфиров, ротации ключей, смены станций —
+    история хранится на воркере (data/events.json) и переживает его перезапуск.</p>
+    <ul class="events-list" id="events-list">
+      <li class="empty-cell">Нет данных</li>
+    </ul>
   </section>
 
   <section class="card" aria-labelledby="export-title">

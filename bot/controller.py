@@ -72,6 +72,10 @@ class Controller(ABC):
     async def station_health(self) -> dict[str, Any]: ...
 
     @abstractmethod
+    async def events(self, count: int = 20) -> list[dict[str, Any]]:
+        """Последние события воркера (новые сверху): падения, ротации, смены станций."""
+
+    @abstractmethod
     async def probe_stations(self) -> dict[str, Any]: ...
 
     @abstractmethod
@@ -138,6 +142,9 @@ class LocalController(Controller):
 
     async def station_health(self) -> dict[str, Any]:
         return self._worker.station_health_snapshot()
+
+    async def events(self, count: int = 20) -> list[dict[str, Any]]:
+        return self._worker.events_snapshot(count)
 
     async def probe_stations(self) -> dict[str, Any]:
         return await self._call(self._worker.probe_stations_catalog)
@@ -241,6 +248,12 @@ class RemoteController(Controller):
     async def station_health(self) -> dict[str, Any]:
         return await self._request("GET", "/stations/health")
 
+    async def events(self, count: int = 20) -> list[dict[str, Any]]:
+        count = max(1, min(count, 200))
+        data = await self._request("GET", f"/events?count={count}")
+        items = data.get("events", [])
+        return [row for row in items if isinstance(row, dict)] if isinstance(items, list) else []
+
     async def probe_stations(self) -> dict[str, Any]:
         total = float(self._timeout.total or 10)
         probe_timeout = aiohttp.ClientTimeout(total=max(300.0, total))
@@ -316,6 +329,9 @@ class OfflineController(Controller):
 
     async def station_health(self) -> dict[str, Any]:
         return {"ok": True, "health": {}}
+
+    async def events(self, count: int = 20) -> list[dict[str, Any]]:
+        return []
 
     async def probe_stations(self) -> dict[str, Any]:
         raise ControllerError(self.MESSAGE)

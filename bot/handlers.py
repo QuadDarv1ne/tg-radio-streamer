@@ -21,6 +21,7 @@ from streamer.version import __version__
 from .catalog_health import effective_catalog_for_controller, fetch_station_health
 from .config import split_ids
 from .controller import Controller, ControllerError
+from .events_format import format_events
 from .favorites_kb import favorites_empty_keyboard as favorites_empty_keyboard_dict
 from .favorites_kb import favorites_keyboard as favorites_keyboard_dict
 from .keyboards import main_keyboard as main_keyboard_dict
@@ -230,6 +231,13 @@ async def cmd_summary(message: Message, controller: Controller) -> None:
     await message.answer(format_metrics_summary(st), reply_markup=main_keyboard())
 
 
+async def cmd_events(message: Message, command: CommandObject, controller: Controller) -> None:
+    arg = (command.args or "").strip()
+    count = min(int(arg), 200) if arg.isdigit() else 20
+    rows = await controller.events(count)
+    await message.answer(format_events(rows), reply_markup=main_keyboard())
+
+
 async def cmd_version(message: Message) -> None:
     await message.answer(f"📻 tg-radio-streamer <code>{__version__}</code>", reply_markup=main_keyboard())
 
@@ -334,6 +342,13 @@ async def cb_summary(cb: CallbackQuery, controller: Controller) -> None:
     st = await controller.status()
     if cb.message:
         await _edit_or_answer(cb.message, format_metrics_summary(st), main_keyboard())
+    await cb.answer()
+
+
+async def cb_events(cb: CallbackQuery, controller: Controller) -> None:
+    rows = await controller.events(20)
+    if cb.message:
+        await _edit_or_answer(cb.message, format_events(rows), main_keyboard())
     await cb.answer()
 
 
@@ -838,6 +853,7 @@ def build_dispatcher(controller: Controller) -> Dispatcher:
     router.message.register(cmd_source, Command("source"))
     router.message.register(cmd_logs, Command("logs"))
     router.message.register(cmd_summary, Command("summary"))
+    router.message.register(cmd_events, Command("events"))
     router.message.register(cmd_reload, Command("reload"))
     router.message.register(cmd_probe_stations, Command("probe"))
     router.message.register(cmd_version, Command("version"))
@@ -845,6 +861,7 @@ def build_dispatcher(controller: Controller) -> Dispatcher:
     router.callback_query.register(cb_status, F.data == "stat")
     router.callback_query.register(cb_access, F.data == "acc")
     router.callback_query.register(cb_summary, F.data == "sum")
+    router.callback_query.register(cb_events, F.data == "ev")
     router.callback_query.register(cb_reload, F.data == "rld")
     router.callback_query.register(cb_targets, F.data == "tg")
     router.callback_query.register(cb_start_stop_all, F.data.in_({"st:all", "sp:all"}))

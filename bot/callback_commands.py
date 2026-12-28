@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from .catalog_health import sync_station_health
 from .control_sync import ControlSyncError, SyncRemoteController
+from .events_format import format_events
 from .favorites_kb import favorites_empty_keyboard, favorites_keyboard
 from .keyboards import (
     main_keyboard,
@@ -60,6 +61,9 @@ def handle_callback(data: str, ctrl: SyncRemoteController | None, user_id: int |
         return BotReply(access_text(user_id), access_keyboard())
     if data == "sum":
         return BotReply(format_metrics_summary(_status_dict(ctrl)), main_keyboard())
+    if data == "ev":
+        c = require_controller(ctrl)
+        return BotReply(format_events(c.events(20)), main_keyboard())
     if data == "rld":
         c = require_controller(ctrl)
         return BotReply(

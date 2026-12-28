@@ -17,6 +17,7 @@ COMMAND_MENU: tuple[tuple[str, str], ...] = (
     ("source", "📻 Сменить по id/URL"),
     ("logs", "📋 Хвост лога ffmpeg"),
     ("summary", "📈 Сводка метрик"),
+    ("events", "🗂 Журнал событий"),
     ("reload", "🔄 Перечитать с диска"),
     ("version", "ℹ️ Версия"),
     ("help", "❓ Помощь"),

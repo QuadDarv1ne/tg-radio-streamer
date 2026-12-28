@@ -225,6 +225,74 @@
     });
   }
 
+  /* ---------- журнал событий ---------- */
+
+  const EVENT_ICONS = {
+    stream_down: "🔴",
+    stream_ok: "🟢",
+    stream_spawn_fail: "⚠️",
+    source_change: "📻",
+    key_rotate: "🔁",
+    target_add: "➕",
+    target_remove: "🗑",
+    preset_change: "🎚",
+    start_all: "▶️",
+    stop_all: "⏹️",
+    start_one: "▶️",
+    stop_one: "⏹️",
+    reload: "🔄",
+    fallback: "🛟",
+    probe_result: "🔍",
+  };
+
+  const fmtAgo = (ts) => {
+    const sec = Math.max(0, Math.floor(Date.now() / 1000 - Number(ts)));
+    if (!Number.isFinite(sec)) return "";
+    if (sec < 60) return "только что";
+    if (sec < 3600) return Math.floor(sec / 60) + " мин назад";
+    if (sec < 86400) return Math.floor(sec / 3600) + " ч назад";
+    return Math.floor(sec / 86400) + " дн назад";
+  };
+
+  const renderEvents = (events) => {
+    const list = $("events-list");
+    if (!list) return;
+    if (!Array.isArray(events) || events.length === 0) {
+      list.innerHTML = '<li class="empty-cell">Событий пока нет</li>';
+      return;
+    }
+    list.innerHTML = "";
+    for (const row of events.slice(0, 20)) {
+      const kind = String(row.kind || "");
+      const icon = EVENT_ICONS[kind] || "•";
+      const li = document.createElement("li");
+      li.className = "event-row" + (kind === "stream_down" || kind === "stream_spawn_fail" ? " is-bad" : "");
+      const when = new Date(Number(row.ts) * 1000);
+      const time = Number.isFinite(when.getTime())
+        ? when.toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })
+        : "";
+      const ago = fmtAgo(row.ts);
+      const title = String(row.name || "") || (kind === "source_change" ? "воркер" : "");
+      const detail = String(row.detail || "");
+      li.innerHTML =
+        '<span class="event-icon">' + icon + "</span>" +
+        '<span class="event-body"><span class="event-title"></span>' +
+        '<span class="event-detail"></span></span>' +
+        '<span class="event-when" title="' + time + '">' + (ago ? ago : time) + "</span>";
+      li.querySelector(".event-title").textContent = title;
+      li.querySelector(".event-detail").textContent = detail;
+      list.appendChild(li);
+    }
+  };
+
+  const loadEvents = async () => {
+    const res = await api.events(20);
+    if (res.ok) renderEvents(res.data.events);
+  };
+
+  const eventsRefresh = $("events-refresh");
+  if (eventsRefresh) eventsRefresh.addEventListener("click", loadEvents);
+
   /* ---------- обновление ---------- */
 
   const refresh = async () => {
@@ -244,6 +312,7 @@
     if (metricsRes.ok && typeof metricsRes.data === "string") renderRaw(metricsRes.data);
     const warned = warnStalled(Array.isArray(statusRes.data && statusRes.data.targets) ? statusRes.data.targets : []);
     if (!warned) setNote(`обновлено в ${new Date().toLocaleTimeString("ru-RU")}`, false);
+    loadEvents();
   };
 
   const stopAuto = () => {

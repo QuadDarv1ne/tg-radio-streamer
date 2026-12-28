@@ -75,7 +75,8 @@ window.TGRadioApi = (() => {
   };
 
   const status = () => request("/api/status");
-  const metrics = () => request("/api/metrics");
+  const metrics = (path = "") => request("/api/metrics" + path);
+  const events = (count = 20) => request("/api/events?count=" + count);
   const stations = () => request("/api/stations");
   const setStation = (target, stationId) =>
     request("/api/station", { method: "POST", body: { target, station_id: stationId } });
@@ -189,6 +190,7 @@ window.TGRadioApi = (() => {
     request,
     status,
     metrics,
+    events,
     stations,
     setStation,
     toggleFavorite,

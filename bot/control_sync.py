@@ -112,6 +112,12 @@ class SyncRemoteController:
     def station_health(self) -> dict[str, Any]:
         return self._request("GET", "/stations/health")
 
+    def events(self, count: int = 20) -> list[dict[str, Any]]:
+        count = max(1, min(count, 200))
+        data = self._request("GET", f"/events?count={count}")
+        items = data.get("events", [])
+        return [row for row in items if isinstance(row, dict)] if isinstance(items, list) else []
+
     def probe_stations(self) -> dict[str, Any]:
         return self._request("POST", "/stations/probe", {}, timeout=max(300.0, self._timeout))
 

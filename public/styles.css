@@ -699,6 +699,62 @@
     text-align: center;
   }
 
+  .events-list {
+    list-style: none;
+    margin: 0.5rem 0 0;
+    padding: 0;
+    display: grid;
+    gap: 0.35rem;
+  }
+
+  .events-list .empty-cell {
+    color: var(--text-muted);
+    text-align: center;
+    padding: 0.5rem 0.6rem;
+  }
+
+  .event-row {
+    display: flex;
+    align-items: baseline;
+    gap: 0.55rem;
+    padding: 0.42rem 0.6rem;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+  }
+
+  .event-row.is-bad {
+    border-color: color-mix(in srgb, var(--bad) 45%, transparent);
+  }
+
+  .event-icon {
+    flex: none;
+  }
+
+  .event-body {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    display: grid;
+    gap: 0.1rem;
+  }
+
+  .event-title {
+    font-weight: 600;
+  }
+
+  .event-detail {
+    color: var(--text-muted);
+    font-size: 0.88rem;
+    overflow-wrap: anywhere;
+  }
+
+  .event-when {
+    flex: none;
+    color: var(--text-muted);
+    font-size: 0.82rem;
+    white-space: nowrap;
+  }
+
   .metrics-raw {
     inline-size: 100%;
     margin-block-start: 0.6rem;
