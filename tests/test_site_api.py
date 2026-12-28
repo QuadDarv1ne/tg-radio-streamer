@@ -55,6 +55,10 @@ class FakeController(Controller):
         self.calls.append(("set_target_source", (name, url)))
         return {"ok": True, "name": name}
 
+    async def set_platform_source(self, platform: str, url: str) -> dict[str, Any]:
+        self.calls.append(("set_platform_source", (platform, url)))
+        return {"ok": True}
+
     async def set_source(self, url: str) -> dict[str, Any]:
         raise NotImplementedError
 

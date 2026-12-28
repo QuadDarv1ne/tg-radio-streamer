@@ -80,8 +80,17 @@ def test_callback_stat_offline() -> None:
     assert "воркер не подключён" in reply.text
 
 
-def test_callback_access_button() -> None:
-    """Кнопка «🔑 Доступ» (acc) объясняет, где взять токен и как применить."""
+def test_callback_access_button(monkeypatch) -> None:
+    """Кнопка «🔑 Доступ» (acc) объясняет, где взять токен и как применить.
+
+    SITE_URL чистим И после импорта bot.config: ленивый import bot.config внутри
+    _admin_ids срабатывает при первом вызове handle_callback и load_dotenv()
+    возвращает SITE_URL из локального .env в environ — кнопка-ссылка уносится
+    в ответ и сравнение меню ломается (поймано на машине с .env)."""
+    from bot import config as bot_config  # форсируем импорт ДО delenv
+
+    assert bot_config  # использование импорта
+    monkeypatch.delenv("SITE_URL", raising=False)
     reply = handle_callback("acc", None)
     assert "Доступ к сайту" in reply.text
     assert "CONTROL_TOKEN" in reply.text
@@ -165,3 +174,24 @@ def test_handle_callback_acc_passes_user_id(monkeypatch) -> None:
     assert "sekret-token-abc" in reply_admin.text
     reply_stranger = handle_callback("acc", None, user_id=1)
     assert "sekret-token-abc" not in reply_stranger.text
+
+
+def test_access_keyboard_url_button(monkeypatch) -> None:
+    """SITE_URL задан — в клавиатуре «🔑 Доступ» есть кнопка-ссылка на /metrics."""
+    monkeypatch.setenv("SITE_URL", "https://tg-radio-streamer.vercel.app")
+    from bot.text_commands import access_keyboard
+
+    kb = access_keyboard()
+    assert kb is not None
+    last = kb["inline_keyboard"][-1]
+    assert last[0]["url"] == "https://tg-radio-streamer.vercel.app/metrics"
+    assert "callback_data" not in last[0]
+
+
+def test_access_keyboard_without_site_url(monkeypatch) -> None:
+    """SITE_URL не задан — кнопки-ссылки нет, остаётся обычное меню."""
+    monkeypatch.delenv("SITE_URL", raising=False)
+    from bot.text_commands import access_keyboard, main_keyboard
+
+    kb = access_keyboard()
+    assert kb == main_keyboard()

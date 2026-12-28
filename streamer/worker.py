@@ -696,7 +696,9 @@ class StreamerWorker:
             if killed:
                 log.info("[%s] снял лишние ffmpeg (%s), жду освобождения RTMP", target.name, killed)
             await asyncio.sleep(1.0)
-        if self._fanout_names:
+        # fanout растворяем только если цель в нём была: иначе одиночный спавн
+        # чужой группы (vkplay со своим источником) сносит fanout hizhina+zametki
+        if self._fanout_names and target.name in self._fanout_names:
             await self._stop_all_stream_procs()
         args = [
             self.cfg.ffmpeg_bin,
@@ -856,6 +858,42 @@ class StreamerWorker:
         self._cover_cache = None
         if target.enabled:
             await self._sync_enabled_streams(force=True)
+        self._sync_data_mtimes()
+        return self.status()
+
+    async def set_platform_source(self, platform: str, url: str) -> dict[str, Any]:
+        """Один источник на все цели платформы («Раздельные эфиры»).
+
+        Платформа: tg (все *.rtmp.t.me) или other (VK Play и прочие).
+        "" — вернуть цели платформы на общий источник воркера.
+        Станция проверяется один раз, ffmpeg пересобирается один раз —
+        в отличие от N вызовов set_target_source.
+        """
+        from bot.platforms import PLATFORM_OTHER, PLATFORM_TG, target_platform
+
+        if platform not in (PLATFORM_TG, PLATFORM_OTHER):
+            raise ValueError("Платформа: tg (Telegram-каналы) или other (другие платформы)")
+        url = (url or "").strip()
+        if url:
+            from bot.stations import STATION_BY_ID
+
+            if url in STATION_BY_ID:
+                url = STATION_BY_ID[url].url
+            elif not HTTP_RE.match(url):
+                raise ValueError(
+                    "Источник платформы: http(s):// ссылка, id станции из каталога "
+                    "или пустая строка (общий источник воркера)"
+                )
+            ok, detail = await asyncio.to_thread(probe_radio_url, url)
+            if not ok:
+                raise ValueError(f"Поток недоступен ({detail}). Выберите станцию из каталога 📻.")
+        names = [t.name for t in self.store.all() if target_platform(t.url) == platform]
+        if not names:
+            raise ValueError(f"Целей платформы «{platform}» нет — добавьте цель /add")
+        for name in names:
+            self.store.set_source_for(name, url)
+        self._cover_cache = None
+        await self._sync_enabled_streams(force=True)
         self._sync_data_mtimes()
         return self.status()
 
@@ -1199,6 +1237,10 @@ class StreamerWorker:
         async def set_target_source(name: str, body: SourceBody) -> dict:
             return await self._safe(self.set_target_source, name, body.url)
 
+        @app.post("/platforms/{platform}/source")
+        async def set_platform_source(platform: str, body: SourceBody) -> dict:
+            return await self._safe(self.set_platform_source, platform, body.url)
+
         @app.delete("/targets/{name}")
         async def remove_target(name: str) -> dict:
             return await self._safe(self.remove_target, name)
@@ -1306,6 +1348,11 @@ class PresetBody(BaseModel):
 
 
 class SourceBody(BaseModel):
+    url: str
+
+
+class PlatformSourceBody(BaseModel):
+    platform: str
     url: str
 
 

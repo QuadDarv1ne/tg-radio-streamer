@@ -24,6 +24,8 @@ from .controller import Controller, ControllerError
 from .favorites_kb import favorites_empty_keyboard as favorites_empty_keyboard_dict
 from .favorites_kb import favorites_keyboard as favorites_keyboard_dict
 from .keyboards import main_keyboard as main_keyboard_dict
+from .keyboards import platform_source_keyboard as platform_source_keyboard_dict
+from .keyboards import split_streams_keyboard as split_streams_keyboard_dict
 from .keyboards import stations_keyboard as stations_keyboard_dict
 from .keyboards import target_preset_keyboard as target_preset_keyboard_dict
 from .keyboards import target_settings_keyboard as target_settings_keyboard_dict
@@ -37,7 +39,12 @@ from .station_health import station_visible_in_catalog
 from .station_select import format_set_source_reply, format_source_picked, source_url_for_arg, stations_picker_text
 from .stations import STATION_BY_ID
 from .status_format import format_status
-from .target_settings import format_target_settings
+from .target_settings import (
+    format_platform_settings,
+    format_platform_source_applied,
+    format_split_streams,
+    format_target_settings,
+)
 from .text_commands import HELP_TEXT
 from .validation import check_name, check_rtmp
 
@@ -112,6 +119,31 @@ def favorites_keyboard(ids: list[str]) -> InlineKeyboardMarkup:
 
 def favorites_empty_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup.model_validate(favorites_empty_keyboard_dict())
+
+
+def split_streams_keyboard(st: dict) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup.model_validate(
+        split_streams_keyboard_dict(st.get("targets", []), str(st.get("source", "")))
+    )
+
+
+def platform_source_keyboard(
+    platform: str,
+    *,
+    page: int = 0,
+    common_source: str = "",
+    target_source: str = "",
+    health: dict | None = None,
+) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup.model_validate(
+        platform_source_keyboard_dict(
+            platform,
+            page=page,
+            common_source=common_source,
+            target_source=target_source,
+            health=health,
+        )
+    )
 
 
 async def _edit_or_answer(message: Message, text: str, reply_markup: InlineKeyboardMarkup | None = None) -> None:
@@ -284,13 +316,17 @@ async def cb_status(cb: CallbackQuery, controller: Controller) -> None:
 
 
 async def cb_access(cb: CallbackQuery) -> None:
-    from .text_commands import access_text
+    from .text_commands import access_keyboard, access_text
 
     user = getattr(cb, "from_user", None)
     user_id = getattr(user, "id", None)
     if cb.message:
         # токен управления показываем только администраторам из ADMIN_IDS
-        await _edit_or_answer(cb.message, access_text(user_id), main_keyboard())
+        await _edit_or_answer(
+            cb.message,
+            access_text(user_id),
+            InlineKeyboardMarkup.model_validate(access_keyboard() or {"inline_keyboard": []}),
+        )
     await cb.answer()
 
 
@@ -531,6 +567,120 @@ async def cb_target_source_reset(cb: CallbackQuery, controller: Controller) -> N
     await cb.answer("↩️ Общий источник")
 
 
+# ---------- раздельные эфиры по платформам (Telegram / VK Play и др.) ----------
+
+
+async def cb_split_streams_open(cb: CallbackQuery, controller: Controller) -> None:
+    """Экран «Раздельные эфиры»: pl."""
+    st = await controller.status()
+    if cb.message:
+        await _edit_or_answer(
+            cb.message,
+            format_split_streams(st.get("targets", []), str(st.get("source", ""))),
+            split_streams_keyboard(st),
+        )
+    await cb.answer()
+
+
+async def cb_platform_open(cb: CallbackQuery, controller: Controller) -> None:
+    """Экран платформы со списком станций: pl:<платформа> / pls:<платформа>:<стр>."""
+    data = cb.data or ""
+    parts = data.split(":")
+    if data == "pl:" or (data.startswith("pl:") and len(parts) == 2 and not parts[1]):
+        return await cb_split_streams_open(cb, controller)
+    if data.startswith("pls:"):
+        parts = data.split(":", 2)
+        if len(parts) != 3:
+            await cb.answer("Некорректные данные кнопки", show_alert=True)
+            return
+        platform, page_raw = parts[1], parts[2]
+        try:
+            page = int(page_raw)
+        except ValueError:
+            await cb.answer("Некорректная страница", show_alert=True)
+            return
+    else:
+        platform, page = data[3:], 0
+    st = await controller.status()
+    targets = st.get("targets", [])
+    own = next((str(t.get("source", "")) for t in targets if t.get("source")), "")
+    health = await fetch_station_health(controller)
+    if cb.message:
+        await _edit_or_answer(
+            cb.message,
+            format_platform_settings(platform, targets, str(st.get("source", ""))),
+            platform_source_keyboard(
+                platform,
+                page=page,
+                common_source=str(st.get("source", "")),
+                target_source=own,
+                health=health,
+            ),
+        )
+    await cb.answer()
+
+
+async def cb_platform_source_apply(cb: CallbackQuery, controller: Controller) -> None:
+    """Применить станцию платформе: pr:<платформа>:<id>."""
+    parts = (cb.data or "").split(":", 2)
+    if len(parts) != 3:
+        await cb.answer("Некорректные данные кнопки", show_alert=True)
+        return
+    platform, station_id = parts[1], parts[2]
+    if station_id not in STATION_BY_ID:
+        await cb.answer("Неизвестная станция", show_alert=True)
+        return
+    picked = STATION_BY_ID[station_id]
+    if not picked.catalog:
+        await cb.answer("Станция временно недоступна в каталоге", show_alert=True)
+        return
+    try:
+        st = await controller.set_platform_source(platform, station_id)
+    except ControllerError as exc:
+        await cb.answer(str(exc)[:200], show_alert=True)
+        return
+    targets = st.get("targets", [])
+    health = await fetch_station_health(controller)
+    own = next((str(t.get("source", "")) for t in targets if t.get("source")), "")
+    if cb.message:
+        await _edit_or_answer(
+            cb.message,
+            format_platform_source_applied(platform, station_id, st),
+            platform_source_keyboard(
+                platform,
+                common_source=str(st.get("source", "")),
+                target_source=own,
+                health=health,
+            ),
+        )
+    await cb.answer(f"📻 {picked.title[:40]}")
+
+
+async def cb_platform_source_reset(cb: CallbackQuery, controller: Controller) -> None:
+    """Вернуть платформе общий источник: prp:<платформа>."""
+    platform = (cb.data or "")[4:]
+    try:
+        st = await controller.set_platform_source(platform, "")
+    except ControllerError as exc:
+        await cb.answer(str(exc)[:200], show_alert=True)
+        return
+    targets = st.get("targets", [])
+    health = await fetch_station_health(controller)
+    own = next((str(t.get("source", "")) for t in targets if t.get("source")), "")
+    if cb.message:
+        await _edit_or_answer(
+            cb.message,
+            format_platform_source_applied(platform, "", st),
+            platform_source_keyboard(
+                platform,
+                common_source=str(st.get("source", "")),
+                target_source=own,
+                health=health,
+            ),
+        )
+    await cb.answer("↩️ Общий источник")
+
+
 async def cb_stations_open(cb: CallbackQuery, controller: Controller) -> None:
     st = await controller.status()
     health = await fetch_station_health(controller)
@@ -709,6 +859,10 @@ def build_dispatcher(controller: Controller) -> Dispatcher:
     router.callback_query.register(cb_target_source_page, F.data.startswith("tsrc:"))
     router.callback_query.register(cb_target_source_apply, F.data.startswith("tr:"))
     router.callback_query.register(cb_target_source_reset, F.data.startswith("trp:"))
+    router.callback_query.register(cb_split_streams_open, F.data == "pl")
+    router.callback_query.register(cb_platform_open, F.data.startswith("pl:") | F.data.startswith("pls:"))
+    router.callback_query.register(cb_platform_source_apply, F.data.startswith("pr:"))
+    router.callback_query.register(cb_platform_source_reset, F.data.startswith("prp:"))
     router.callback_query.register(cb_target_preset_apply, F.data.startswith("tp:"))
     router.callback_query.register(cb_target_settings, F.data.startswith("ts:"))
     router.callback_query.register(cb_start_one, F.data.startswith("st:") & (F.data != "st:all"))

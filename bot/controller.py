@@ -57,6 +57,9 @@ class Controller(ABC):
     async def set_target_source(self, name: str, url: str) -> dict[str, Any]: ...
 
     @abstractmethod
+    async def set_platform_source(self, platform: str, url: str) -> dict[str, Any]: ...
+
+    @abstractmethod
     async def set_source(self, url: str) -> dict[str, Any]: ...
 
     @abstractmethod
@@ -117,6 +120,9 @@ class LocalController(Controller):
 
     async def set_target_source(self, name: str, url: str) -> dict[str, Any]:
         return await self._call(self._worker.set_target_source, name, url)
+
+    async def set_platform_source(self, platform: str, url: str) -> dict[str, Any]:
+        return await self._call(self._worker.set_platform_source, platform, url)
 
     async def set_source(self, url: str) -> dict[str, Any]:
         return await self._call(self._worker.set_source, url)
@@ -218,6 +224,9 @@ class RemoteController(Controller):
     async def set_target_source(self, name: str, url: str) -> dict[str, Any]:
         return await self._request("POST", f"/targets/{name}/source", {"url": url})
 
+    async def set_platform_source(self, platform: str, url: str) -> dict[str, Any]:
+        return await self._request("POST", f"/platforms/{platform}/source", {"url": url})
+
     async def set_source(self, url: str) -> dict[str, Any]:
         return await self._request("PUT", "/source", {"url": url})
 
@@ -291,6 +300,9 @@ class OfflineController(Controller):
         raise ControllerError(self.MESSAGE)
 
     async def set_target_source(self, name: str, url: str) -> dict[str, Any]:
+        raise ControllerError(self.MESSAGE)
+
+    async def set_platform_source(self, platform: str, url: str) -> dict[str, Any]:
         raise ControllerError(self.MESSAGE)
 
     async def set_source(self, url: str) -> dict[str, Any]:

@@ -95,6 +95,9 @@ class SyncRemoteController:
     def set_target_source(self, name: str, url: str) -> dict[str, Any]:
         return self._request("POST", f"/targets/{name}/source", {"url": url})
 
+    def set_platform_source(self, platform: str, url: str) -> dict[str, Any]:
+        return self._request("POST", f"/platforms/{platform}/source", {"url": url})
+
     def set_source(self, url: str) -> dict[str, Any]:
         return self._request("PUT", "/source", {"url": url})
 

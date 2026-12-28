@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import html
 import os
+from typing import Any
 
 from streamer.version import __version__
 
@@ -49,6 +50,21 @@ def _admin_ids() -> set[int]:
     from .config import split_ids
 
     return split_ids(os.getenv("ADMIN_IDS", ""))
+
+
+def site_url() -> str:
+    """Публичный адрес сайта (для кнопки «Открыть Метрики»); пусто — не задан."""
+    return (os.getenv("SITE_URL") or "").strip().rstrip("/")
+
+
+def access_keyboard() -> dict[str, Any] | None:
+    """Клавиатура для ответа «🔑 Доступ»: меню + кнопка-ссылка на «Метрики»,
+    если задан SITE_URL (кнопка открывает страницу прямо из Telegram)."""
+    kb = main_keyboard()
+    url = site_url()
+    if url:
+        kb["inline_keyboard"].append([{"text": "🌐 Открыть Метрики", "url": f"{url}/metrics"}])
+    return kb
 
 
 def access_text(user_id: int | None) -> str:
