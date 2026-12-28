@@ -45,6 +45,16 @@
     el.note.classList.toggle("is-bad", Boolean(bad));
   };
 
+  /* Данные из /api/status у целей только с running-стримами несут mtime-кэш
+     last_error после рестартов; здесь важен только факт последнего сбоя. */
+  const warnStalled = (targets) => {
+    const stalled = targets.filter((t) => t && t.enabled && !t.running);
+    if (!stalled.length) return false;
+    const names = stalled.map((t) => String(t.name || "?")).join(", ");
+    setNote(`включённые цели без эфира: ${names}`, true);
+    return true;
+  };
+
   /* ---------- токен ---------- */
 
   const syncTokenState = () => {
@@ -232,7 +242,8 @@
     }
     renderStatus(statusRes.data || {});
     if (metricsRes.ok && typeof metricsRes.data === "string") renderRaw(metricsRes.data);
-    setNote(`обновлено в ${new Date().toLocaleTimeString("ru-RU")}`, false);
+    const warned = warnStalled(Array.isArray(statusRes.data && statusRes.data.targets) ? statusRes.data.targets : []);
+    if (!warned) setNote(`обновлено в ${new Date().toLocaleTimeString("ru-RU")}`, false);
   };
 
   const stopAuto = () => {

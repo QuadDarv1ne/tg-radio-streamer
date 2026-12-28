@@ -65,9 +65,12 @@
   }
 
   // ---------- текущая страница ----------
-  const here = location.pathname.split("/").pop() || "index.html";
+  // Чистые URL (/metrics) и file:// (metrics.html) должны подсвечивать один
+  // и тот же пункт меню — сравниваем без расширения .html.
+  const norm = (p) => (p || "").replace(/\.html$/, "") || "index";
+  const here = norm(location.pathname.split("/").pop());
   document.querySelectorAll(".site-menu a[href]").forEach((a) => {
-    const target = a.getAttribute("href").split("/").pop() || "index.html";
+    const target = norm(a.getAttribute("href").split("/").pop());
     if (target === here) a.setAttribute("aria-current", "page");
   });
 
