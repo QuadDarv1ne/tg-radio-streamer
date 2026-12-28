@@ -18,6 +18,12 @@ def test_main_keyboard_has_summary_button() -> None:
     assert any(btn.get("callback_data") == "rad" for row in kb["inline_keyboard"] for btn in row)
 
 
+def test_main_keyboard_has_access_button() -> None:
+    kb = main_keyboard()
+    assert any(btn.get("callback_data") == "acc" for row in kb["inline_keyboard"] for btn in row)
+    assert any("Доступ" in btn["text"] for row in kb["inline_keyboard"] for btn in row)
+
+
 def test_stations_keyboard_pagination() -> None:
     from bot.keyboards import stations_keyboard
 

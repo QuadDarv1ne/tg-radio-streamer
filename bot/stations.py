@@ -338,11 +338,14 @@ STATIONS: tuple[Station, ...] = (
     ),
     Station(
         "shanson",
-        "Радио Шансон",
+        "Радио Шансон 256",
         "шансон",
         # Поток №3 (256 kbps) со страницы radiopotok.ru/radioshanson.
+        # Не в каталоге: дублирует «Радио Шансон» (chanson, 128 kbps) —
+        # два одинаковых названия сбивают и бота, и сайт. Доступен по id (/source shanson).
         "https://chanson.hostingradio.ru:8041/chanson256.mp3",
         "https://chanson.ru/favicon.ico",
+        catalog=False,
     ),
     Station(
         "comedy",

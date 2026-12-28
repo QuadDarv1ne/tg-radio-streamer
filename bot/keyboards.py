@@ -25,6 +25,7 @@ def main_keyboard() -> dict[str, Any]:
             [_btn("📊 Статус", "stat"), _btn("📡 Цели", "tg")],
             [_btn("📈 Сводка", "sum"), _btn("⚙️ Настройки", "tst")],
             [_btn("📻 Радиостанции", "rad"), _btn("🔄 С диска", "rld")],
+            [_btn("🔑 Доступ", "acc")],
         ]
     }
 

@@ -80,6 +80,20 @@ def test_callback_stat_offline() -> None:
     assert "воркер не подключён" in reply.text
 
 
+def test_callback_access_button() -> None:
+    """Кнопка «🔑 Доступ» (acc) объясняет, где взять токен и как применить."""
+    reply = handle_callback("acc", None)
+    assert "Доступ к сайту" in reply.text
+    assert "CONTROL_TOKEN" in reply.text
+    assert "401" in reply.text
+    assert reply.reply_markup == main_keyboard()
+
+
+def test_access_text_mentioned_in_help() -> None:
+    reply = handle_text_command("/help", None)
+    assert "Доступ" in reply.text
+
+
 def test_callback_start_all_requires_worker() -> None:
     try:
         handle_callback("st:all", None)

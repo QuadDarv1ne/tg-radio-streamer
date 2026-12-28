@@ -236,12 +236,6 @@ window.RADIO_STATIONS = [
     "nativeAac": true
   },
   {
-    "id": "shanson",
-    "title": "Радио Шансон",
-    "genre": "шансон",
-    "nativeAac": false
-  },
-  {
     "id": "comedy",
     "title": "Comedy Radio",
     "genre": "юмор / эстрада",

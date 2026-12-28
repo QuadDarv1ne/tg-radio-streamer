@@ -168,3 +168,18 @@ def test_favorites_keyboards_shapes() -> None:
     kb_empty = favorites_empty_keyboard()
     datas = [btn["callback_data"] for row in kb_empty["inline_keyboard"] for btn in row]
     assert datas == ["rad", "stat"]
+
+
+@pytest.mark.anyio
+async def test_cb_access_replies_with_token_instructions() -> None:
+    """Кнопка «🔑 Доступ» (aiogram-путь) отвечает инструкцией и не зовёт воркер."""
+    from bot.handlers import cb_access
+
+    cb = _FakeCallback("acc")
+    await cb_access(cb)  # type: ignore[arg-type]
+    text, markup = cb.message.edits[0]
+    assert "Доступ к сайту" in text
+    assert "CONTROL_TOKEN" in text
+    assert any(
+        btn.callback_data == "stat" for row in markup.inline_keyboard for btn in row
+    ), "кнопка возврата в меню на месте"

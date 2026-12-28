@@ -1,11 +1,21 @@
 from __future__ import annotations
 
 from bot.presets import PRESET_SOURCES
-from bot.stations import STATIONS, catalog_index, display_order
+from bot.stations import STATIONS, catalog_index, catalog_stations, display_order
 
 
-def test_catalog_has_43_stations() -> None:
+def test_catalog_has_42_catalog_stations() -> None:
+    # 43 записи всего; shanson (256 kbps) выведен из каталога как дубликат «Радио Шансон».
     assert len(STATIONS) == 43
+    assert len(catalog_stations()) == 42
+
+
+def test_catalog_titles_are_unique() -> None:
+    """В каталоге (catalog=True) не должно быть двух станций с одинаковым названием:
+    пользователь видит «Радио Шансон» дважды (chanson 128 и shanson 256), и в боте,
+    и на сайте; favorites_keyboard давал две неотличимые кнопки."""
+    titles = [st.title for st in catalog_stations()]
+    assert len(titles) == len(set(titles))
 
 
 def test_legacy_paradise_aliases() -> None:

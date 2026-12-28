@@ -276,6 +276,14 @@ async def cb_status(cb: CallbackQuery, controller: Controller) -> None:
     await cb.answer()
 
 
+async def cb_access(cb: CallbackQuery) -> None:
+    from .text_commands import ACCESS_TEXT
+
+    if cb.message:
+        await _edit_or_answer(cb.message, ACCESS_TEXT, main_keyboard())
+    await cb.answer()
+
+
 async def cb_summary(cb: CallbackQuery, controller: Controller) -> None:
     st = await controller.status()
     if cb.message:
@@ -670,6 +678,7 @@ def build_dispatcher(controller: Controller) -> Dispatcher:
     router.message.register(cmd_version, Command("version"))
 
     router.callback_query.register(cb_status, F.data == "stat")
+    router.callback_query.register(cb_access, F.data == "acc")
     router.callback_query.register(cb_summary, F.data == "sum")
     router.callback_query.register(cb_reload, F.data == "rld")
     router.callback_query.register(cb_targets, F.data == "tg")
