@@ -164,6 +164,32 @@ def test_toggle_favorite(client: TestClient, ctrl: FakeController) -> None:
     assert "rp_aac" in resp.json()["favorites"]
 
 
+def test_toggle_favorite_normalizes_worker_dict(monkeypatch, ctrl: FakeController) -> None:
+    """Реальный контроллер (Local/Remote) возвращает ответ воркера целиком:
+    dict {"ok", "id", "added", "favorites": [...]}. Сайт должен отдавать
+    плоский список id — иначе звезда на сайте не переключается (app.js ждёт
+    Array.isArray(data.favorites))."""
+
+    class WorkerStyle(FakeController):
+        async def toggle_favorite(self, station_id: str) -> dict[str, Any]:
+            await super().toggle_favorite(station_id)
+            return {"ok": True, "id": station_id, "added": True, "favorites": list(self._favorites)}
+
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:ABC")
+    monkeypatch.setenv("CONTROL_URL", "http://worker.test")
+    monkeypatch.setenv("CONTROL_TOKEN", TOKEN)
+    import bot.webhook_app as wh
+
+    worker_ctrl = WorkerStyle()
+    monkeypatch.setattr(wh, "make_controller", lambda cfg: worker_ctrl)
+    c = TestClient(create_webhook_app(BotConfig()))
+    resp = c.post("/api/favorite", json={"station_id": "rp_aac"}, headers=auth())
+    assert resp.status_code == 200
+    data = resp.json()
+    assert isinstance(data["favorites"], list)
+    assert "rp_aac" in data["favorites"]
+
+
 def test_api_closed_without_control_token(monkeypatch, ctrl: FakeController) -> None:
     """Без CONTROL_TOKEN сайт не должен уметь ни смотреть, ни переключать эфир."""
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:ABC")

@@ -119,6 +119,10 @@ def add_site_routes(app, cfg, controller: Controller) -> None:
             favorites = await controller.toggle_favorite(body.station_id)
         except ControllerError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
-        return {"ok": True, "favorites": favorites}
+        # Контроллеры возвращают ответ воркера {"ok", "id", "added", "favorites": [...]};
+        # сайт ждёт плоский список id (см. app.js: Array.isArray(data.favorites)).
+        raw = favorites.get("favorites") if isinstance(favorites, dict) else favorites
+        ids = [str(x) for x in raw] if isinstance(raw, list) else []
+        return {"ok": True, "favorites": ids}
 
     app.include_router(router)
