@@ -1,4 +1,5 @@
 """WATCH_DATA_FILES — автоперечитывание data/."""
+
 from __future__ import annotations
 
 import asyncio

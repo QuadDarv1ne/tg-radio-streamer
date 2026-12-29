@@ -1,4 +1,5 @@
 """Текстовые команды (Netlify) и синхронный клиент control API."""
+
 from __future__ import annotations
 
 import json
@@ -120,6 +121,7 @@ def test_prefixed_unknown_command_is_not_dispatched() -> None:
 def test_command_with_bot_username_suffix() -> None:
     reply = handle_text_command("/start@my_radio_bot", None)
     assert "Привет" in reply.text
+
 
 def test_logs_hint_uses_real_target_name_sync() -> None:
     """Sync-путь (Netlify): /logs без аргумента показывает реальную цель воркера."""

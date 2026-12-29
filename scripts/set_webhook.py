@@ -7,6 +7,7 @@
 Скрипт печатает секрет: сохраните его в переменную WEBHOOK_SECRET на платформе,
 иначе Telegram получит 401 на каждый апдейт.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -49,9 +50,7 @@ async def run(base: str, path: str, secret: str, drop: bool) -> None:
 
     url = base.rstrip("/") + path
     bot = Bot(token)
-    await bot.set_my_commands(
-        [BotCommand(command=cmd, description=desc) for cmd, desc in COMMAND_MENU]
-    )
+    await bot.set_my_commands([BotCommand(command=cmd, description=desc) for cmd, desc in COMMAND_MENU])
     await bot.set_webhook(
         url=url,
         secret_token=secret,

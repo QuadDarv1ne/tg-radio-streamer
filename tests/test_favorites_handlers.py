@@ -5,6 +5,7 @@ stations_keyboard были зарегистрированы только в sync
 (bot/callback_commands.py, Netlify), а в aiogram-роутере (handlers.py,
 основной прод через Vercel) их не было — звёзды не работали.
 """
+
 from __future__ import annotations
 
 from typing import Any
@@ -180,6 +181,6 @@ async def test_cb_access_replies_with_token_instructions() -> None:
     text, markup = cb.message.edits[0]
     assert "Доступ к сайту" in text
     assert "CONTROL_TOKEN" in text
-    assert any(
-        btn.callback_data == "stat" for row in markup.inline_keyboard for btn in row
-    ), "кнопка возврата в меню на месте"
+    assert any(btn.callback_data == "stat" for row in markup.inline_keyboard for btn in row), (
+        "кнопка возврата в меню на месте"
+    )

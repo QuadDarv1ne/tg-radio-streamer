@@ -1,4 +1,5 @@
 """Разбор Telegram Update для serverless без aiogram (Netlify)."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass

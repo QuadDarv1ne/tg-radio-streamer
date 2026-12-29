@@ -1,4 +1,5 @@
 """Мелкие утилиты для работы с файловой системой."""
+
 from __future__ import annotations
 
 import os

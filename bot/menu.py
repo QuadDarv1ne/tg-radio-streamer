@@ -3,6 +3,7 @@
 ВАЖНО: модуль не должен импортировать aiogram — его использует stdlib-путь
 Netlify (bot.tg_api_sync), где aiogram недоступен.
 """
+
 from __future__ import annotations
 
 # command, description (как в Telegram Bot API)

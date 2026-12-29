@@ -1,4 +1,5 @@
 """Проверки имён целей и RTMP-URL (без зависимостей от aiogram)."""
+
 from __future__ import annotations
 
 import re

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Скачать обложки станций в data/art/ (Full HD 1920×1080 JPEG для стрима).
 
-  python scripts/fetch_station_art.py
-  python scripts/fetch_station_art.py --size 1920x1080 --ids rp_main,evropa_plus
+python scripts/fetch_station_art.py
+python scripts/fetch_station_art.py --size 1920x1080 --ids rp_main,evropa_plus
 """
+
 from __future__ import annotations
 
 import argparse
@@ -20,10 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from bot.stations import STATIONS, Station  # noqa: E402
 from streamer.proc_util import popen_flags  # noqa: E402
 
-UA = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
-)
+UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
 DEFAULT_SIZE = "1920x1080"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUNDLED_DIR = os.path.join(ROOT, "assets", "station_art")

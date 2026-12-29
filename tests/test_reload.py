@@ -1,4 +1,5 @@
 """POST /reload и перечитывание targets.json."""
+
 from __future__ import annotations
 
 import asyncio

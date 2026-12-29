@@ -5,6 +5,7 @@
   python scripts/doctor.py
   python scripts/doctor.py --json
 """
+
 from __future__ import annotations
 
 import argparse

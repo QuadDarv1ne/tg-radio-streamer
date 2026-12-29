@@ -1,4 +1,5 @@
 """Netlify: webhook Telegram-бота (stdlib + bot.sync_dispatch)."""
+
 from __future__ import annotations
 
 import json

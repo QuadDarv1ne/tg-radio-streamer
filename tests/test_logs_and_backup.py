@@ -1,4 +1,5 @@
 """Логи целей (/logs) и резервное копирование data/."""
+
 from __future__ import annotations
 
 import importlib.util
@@ -27,9 +28,7 @@ def test_read_target_log_api(tmp_path, monkeypatch) -> None:
     logs = tmp_path / "logs"
     logs.mkdir()
     (logs / "tg.log").write_text("ffmpeg ok\n", encoding="utf-8")
-    (tmp_path / "targets.json").write_text(
-        '{"tg": {"url": "rtmp://x", "enabled": true}}', encoding="utf-8"
-    )
+    (tmp_path / "targets.json").write_text('{"tg": {"url": "rtmp://x", "enabled": true}}', encoding="utf-8")
     cfg = WorkerConfig()
     cfg.data_dir = str(tmp_path)
     cfg.control_token = ""

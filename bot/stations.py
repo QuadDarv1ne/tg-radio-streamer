@@ -2,6 +2,7 @@
 
 Порядок списка STATIONS — номера 1…N в TUI (N/P листают по каталогу, не по избранному).
 """
+
 from __future__ import annotations
 
 import os

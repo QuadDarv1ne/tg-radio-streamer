@@ -85,7 +85,13 @@ def remove_deployments(ids: list[str], cwd: str) -> int:
     for did in ids:
         cmd = [vercel, "remove", did, "--safe", "--confirm-name", did]
         proc = subprocess.run(
-            cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", shell=False,
+            cmd,
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            shell=False,
             **popen_flags(),
         )
         out = (proc.stdout or "") + (proc.stderr or "")

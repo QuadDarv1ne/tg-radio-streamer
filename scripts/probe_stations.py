@@ -8,6 +8,7 @@
 Обновляет data/station_health.json: упавшие станции скрываются из кнопок бота
 до следующей успешной проверки.
 """
+
 from __future__ import annotations
 
 import argparse

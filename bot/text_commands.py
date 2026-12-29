@@ -1,4 +1,5 @@
 """Разбор текстовых команд бота (синхронно, для Netlify)."""
+
 from __future__ import annotations
 
 import html
@@ -36,8 +37,8 @@ ACCESS_TEXT = (
     "Где взять токен:\n"
     "• он задаётся переменной <code>CONTROL_TOKEN</code> в окружении "
     "воркера и сайта (Vercel/Netlify или .env на сервере);\n"
-    "• сгенерировать новый: <code>python -c \"import secrets; "
-    "print(secrets.token_urlsafe(32))\"</code>\n\n"
+    '• сгенерировать новый: <code>python -c "import secrets; '
+    'print(secrets.token_urlsafe(32))"</code>\n\n'
     "Как применить: откройте страницу «Метрики», вставьте токен в поле "
     "«🔑 Доступ» и нажмите «Сохранить» — звёзды и кнопки «В эфир» появятся "
     "на «Радиостанциях».\n\n"
@@ -84,6 +85,7 @@ def access_text(user_id: int | None) -> str:
         + "\n\n<b>Ваш токен управления</b> (только для администраторов):\n"
         + f"<code>{html.escape(token)}</code>"
     )
+
 
 HELP_TEXT = (
     "Я стримлю интернет-радио в Telegram-эфир, VK и любые RTMP-цели через FFmpeg 24/7.\n\n"
@@ -142,8 +144,7 @@ def handle_text_command(text: str, ctrl: SyncRemoteController | None) -> BotRepl
     if command == "/start":
         return BotReply(
             "Привет! Я радио-стример: гоню интернет-радио в Telegram-эфир, VK и любые "
-            "RTMP-цели через FFmpeg 24/7.\n\n"
-            + HELP_TEXT,
+            "RTMP-цели через FFmpeg 24/7.\n\n" + HELP_TEXT,
             main_keyboard(),
         )
     if command == "/help":
@@ -262,11 +263,7 @@ def handle_text_command(text: str, ctrl: SyncRemoteController | None) -> BotRepl
     if command == "/source":
         if not arg:
             health = sync_station_health(ctrl)
-            catalog = (
-                effective_catalog_stations_from_health(health)
-                if health
-                else effective_catalog_stations()
-            )
+            catalog = effective_catalog_stations_from_health(health) if health else effective_catalog_stations()
             preset_lines = "\n".join(f"• <code>{s.id}</code> — {s.title}" for s in catalog[:8])
             return BotReply(
                 f"📻 Каталог из {len(PRESET_SOURCES)} пресетов. "

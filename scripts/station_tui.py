@@ -10,6 +10,7 @@
   python scripts/station_tui.py
   python scripts/station_tui.py --base http://127.0.0.1:8080
 """
+
 from __future__ import annotations
 
 import argparse

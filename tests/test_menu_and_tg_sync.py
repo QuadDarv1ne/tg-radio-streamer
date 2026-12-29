@@ -1,4 +1,5 @@
 """Меню команд и синхронный Telegram API."""
+
 from __future__ import annotations
 
 import json

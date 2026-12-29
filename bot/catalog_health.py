@@ -1,4 +1,5 @@
 """Каталог станций: health с диска (локально) или с control API воркера (Vercel)."""
+
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any

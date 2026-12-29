@@ -4,6 +4,7 @@
 например ["rp_main", "evropa_plus"]. Кроссплатформенность записи — как в
 streamer.data_backup: tempfile на том же каталоге + os.replace.
 """
+
 from __future__ import annotations
 
 import json

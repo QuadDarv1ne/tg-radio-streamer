@@ -1,4 +1,5 @@
 """scripts/watch_worker.py — восстановление и алерты."""
+
 from __future__ import annotations
 
 import importlib.util

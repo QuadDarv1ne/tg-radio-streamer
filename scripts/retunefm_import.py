@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Прямой URL потока со страницы Retune FM.
 
-  python scripts/retunefm_import.py https://retunefm.com/radio/radio-paradise-world-aac320/
-  python scripts/retunefm_import.py https://retunefm.com/radio/dfm-diskach-90-h/
+python scripts/retunefm_import.py https://retunefm.com/radio/radio-paradise-world-aac320/
+python scripts/retunefm_import.py https://retunefm.com/radio/dfm-diskach-90-h/
 """
+
 from __future__ import annotations
 
 import argparse

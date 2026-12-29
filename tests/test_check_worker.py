@@ -1,4 +1,5 @@
 """Скрипт scripts/check_worker.py и функции проверки."""
+
 from __future__ import annotations
 
 import importlib.util

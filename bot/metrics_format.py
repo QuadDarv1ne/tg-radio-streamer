@@ -1,4 +1,5 @@
 """Краткая сводка метрик воркера для Telegram (не Prometheus text)."""
+
 from __future__ import annotations
 
 import html

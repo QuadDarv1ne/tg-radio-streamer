@@ -1,4 +1,5 @@
 """Избранные радиостанции: хранилище воркера, API, клавиатуры и кнопки бота."""
+
 from __future__ import annotations
 
 import json

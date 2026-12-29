@@ -1,4 +1,5 @@
 """Правка отдельных ключей в .env без перезаписи всего файла."""
+
 from __future__ import annotations
 
 from pathlib import Path

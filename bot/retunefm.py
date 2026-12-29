@@ -3,6 +3,7 @@
 На странице станции stream указан в JSON-LD (schema.org RadioStation) и в data кнопки Play.
 Retune не даёт один URL на весь каталог — только отдельные страницы станций.
 """
+
 from __future__ import annotations
 
 import json

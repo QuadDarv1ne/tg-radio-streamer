@@ -1,4 +1,5 @@
 """Проверка доступности воркера (health/status) для скриптов и webhook."""
+
 from __future__ import annotations
 
 import json
@@ -20,9 +21,7 @@ class MonitorResult:
 
 def fetch_worker_json(base_url: str, path: str, token: str = "", *, timeout: float = 15.0) -> dict[str, Any]:
     url = base_url.rstrip("/") + path
-    req = urllib.request.Request(
-        url, headers=control_request_headers(base_url, token), method="GET"
-    )
+    req = urllib.request.Request(url, headers=control_request_headers(base_url, token), method="GET")
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             body = resp.read().decode("utf-8", errors="replace")
@@ -56,20 +55,12 @@ def evaluate_status(data: dict[str, Any], *, expect_running: bool) -> int:
         return 1
     if not expect_running:
         return 0
-    stalled = [
-        str(t.get("name", "?"))
-        for t in data.get("targets", [])
-        if t.get("enabled") and not t.get("running")
-    ]
+    stalled = [str(t.get("name", "?")) for t in data.get("targets", []) if t.get("enabled") and not t.get("running")]
     return 1 if stalled else 0
 
 
 def stalled_target_names(data: dict[str, Any]) -> list[str]:
-    return [
-        str(t.get("name", "?"))
-        for t in data.get("targets", [])
-        if t.get("enabled") and not t.get("running")
-    ]
+    return [str(t.get("name", "?")) for t in data.get("targets", []) if t.get("enabled") and not t.get("running")]
 
 
 def probe_worker(

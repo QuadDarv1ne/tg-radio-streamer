@@ -1,4 +1,5 @@
 """Формат вывода /logs для Telegram HTML."""
+
 from __future__ import annotations
 
 import html

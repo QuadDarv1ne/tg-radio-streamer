@@ -1,4 +1,5 @@
 """Команда /summary — формат сводки."""
+
 from __future__ import annotations
 
 from bot.metrics_format import format_metrics_summary

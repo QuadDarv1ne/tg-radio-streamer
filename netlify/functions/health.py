@@ -1,4 +1,5 @@
 """Netlify: GET /health для мониторинга (без Telegram)."""
+
 from __future__ import annotations
 
 import json

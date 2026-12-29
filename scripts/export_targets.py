@@ -5,6 +5,7 @@
   python scripts/export_targets.py
   python scripts/export_targets.py --data-dir /app/data
 """
+
 from __future__ import annotations
 
 import argparse

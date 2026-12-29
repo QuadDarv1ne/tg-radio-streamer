@@ -1,4 +1,5 @@
 """FastAPI-приложение webhook-бота (Vercel и любой ASGI-хостинг)."""
+
 from __future__ import annotations
 
 import asyncio

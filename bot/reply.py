@@ -1,4 +1,5 @@
 """Ответ бота: текст + опциональная клавиатура."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass

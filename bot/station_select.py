@@ -1,4 +1,5 @@
 """Выбор радиостанции для стрима (кнопки и /source)."""
+
 from __future__ import annotations
 
 import html
@@ -37,8 +38,7 @@ def format_source_picked(station_id: str, status: dict) -> str:
     extra = "\n🖼 Обложка на видео включена." if cover else ""
     return (
         f"📻 Источник: <b>{html.escape(st.title)}</b> "
-        f"(<code>{html.escape(station_id)}</code>){extra}\n\n"
-        + format_status(status)
+        f"(<code>{html.escape(station_id)}</code>){extra}\n\n" + format_status(status)
     )
 
 
@@ -69,7 +69,4 @@ def format_set_source_reply(arg: str, url: str, status: dict) -> str:
     station_id = station_id_for_source_arg(arg, url)
     if station_id and station_id in STATION_BY_ID:
         return format_source_picked(station_id, status)
-    return (
-        f"📻 Источник: <code>{html.escape(url)}</code>\nИдущие стримы перезапущены.\n\n"
-        + format_status(status)
-    )
+    return f"📻 Источник: <code>{html.escape(url)}</code>\nИдущие стримы перезапущены.\n\n" + format_status(status)

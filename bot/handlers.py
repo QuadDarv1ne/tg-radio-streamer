@@ -896,6 +896,4 @@ def build_dispatcher(controller: Controller) -> Dispatcher:
 
 async def register_bot_menu(bot: Bot) -> None:
     """Меню команд слева от поля ввода."""
-    await bot.set_my_commands(
-        [BotCommand(command=cmd, description=desc) for cmd, desc in COMMAND_MENU]
-    )
+    await bot.set_my_commands([BotCommand(command=cmd, description=desc) for cmd, desc in COMMAND_MENU])

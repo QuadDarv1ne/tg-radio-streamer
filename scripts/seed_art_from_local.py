@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Заполнить мелкие заглушки (<12KB) копией лучшего уже скачанного art из data/art."""
+
 from __future__ import annotations
 
 import os

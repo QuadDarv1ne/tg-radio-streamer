@@ -4,6 +4,7 @@ Netlify-функции (/webhook, /health) исполняются на legacy-р
 сторонних пакетов: aiogram и aiohttp там недоступны. Любой импорт их на верхнем
 уровне в замыкании функций роняет прод с Runtime.ImportModuleError.
 """
+
 from __future__ import annotations
 
 import ast

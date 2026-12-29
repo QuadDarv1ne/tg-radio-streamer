@@ -1,4 +1,5 @@
 """Резервное копирование targets.json и source.txt в data/backups/."""
+
 from __future__ import annotations
 
 import logging

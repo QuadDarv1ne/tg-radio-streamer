@@ -1,4 +1,5 @@
 """Форматирование статуса воркера для Telegram (HTML)."""
+
 from __future__ import annotations
 
 import html
@@ -85,9 +86,7 @@ def format_status(st: dict[str, Any]) -> str:
         "<b>🎚 Радио-стример</b>",
     ]
     if station:
-        lines.append(
-            f"Станция: <b>{html.escape(station.title)}</b> <code>{html.escape(station.id)}</code>"
-        )
+        lines.append(f"Станция: <b>{html.escape(station.title)}</b> <code>{html.escape(station.id)}</code>")
     lines.append(f"Источник: <code>{html.escape(src_url)}</code>")
     lines.extend(
         [
@@ -98,8 +97,7 @@ def format_status(st: dict[str, Any]) -> str:
     lines.extend(format_resources(st.get("resources")))
     if station:
         lines.append(
-            "Название эфира в Telegram (вручную при старте RTMP): "
-            f"<b>{html.escape(station_label(station))}</b>"
+            f"Название эфира в Telegram (вручную при старте RTMP): <b>{html.escape(station_label(station))}</b>"
         )
     lines.append("")
     targets: list[dict[str, Any]] = st.get("targets", [])

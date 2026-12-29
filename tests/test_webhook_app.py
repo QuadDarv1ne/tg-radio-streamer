@@ -1,4 +1,5 @@
 """bot.webhook_app — health без Telegram."""
+
 from __future__ import annotations
 
 import pytest

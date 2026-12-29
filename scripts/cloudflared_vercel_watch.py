@@ -10,6 +10,7 @@
   python scripts/cloudflared_vercel_watch.py
   python scripts/cloudflared_vercel_watch.py --no-vercel
 """
+
 from __future__ import annotations
 
 import argparse
@@ -118,10 +119,7 @@ def run_session(
         if named:
             url = (os.getenv("CONTROL_URL") or "").strip().rstrip("/")
             if not url:
-                raise RuntimeError(
-                    "Named tunnel: задайте постоянный CONTROL_URL в .env "
-                    "(публичный hostname туннеля)"
-                )
+                raise RuntimeError("Named tunnel: задайте постоянный CONTROL_URL в .env (публичный hostname туннеля)")
             print(f"\n→ Named tunnel, CONTROL_URL={url}\n")
         else:
             url = read_quick_tunnel_url(proc)
@@ -138,9 +136,7 @@ def run_session(
             dry_run=dry_run,
             deploy=deploy,
         )
-        print(
-            f"\nТуннель активен (health-check каждые {health_interval:.0f} с). Ctrl+C — остановить.\n"
-        )
+        print(f"\nТуннель активен (health-check каждые {health_interval:.0f} с). Ctrl+C — остановить.\n")
         reason = watch_tunnel_loop(proc, url, port, health_interval=health_interval)
         print(reason)
         return published, reason

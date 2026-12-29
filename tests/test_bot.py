@@ -1,4 +1,5 @@
 """Тесты бота: форматирование статуса, экранирование, конфиг."""
+
 from __future__ import annotations
 
 from bot.config import split_ids
@@ -126,6 +127,7 @@ def test_format_status_renders_all_target_states() -> None:
 def test_format_status_no_targets() -> None:
     text = format_status({"source": "s", "video_mode": "none", "worker_uptime": 0, "targets": []})
     assert "Целей нет" in text
+
 
 def test_on_error_telegram_network_error_not_internal() -> None:
     """Сетевой сбой до api.telegram.org — не «внутренняя ошибка»: /summary падал

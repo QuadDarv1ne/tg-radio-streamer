@@ -11,6 +11,7 @@
 не чаще --cooldown секунд для одного и того же типа сбоя.
 После восстановления можно получить сообщение «снова в норме» (--recover).
 """
+
 from __future__ import annotations
 
 import argparse
@@ -104,17 +105,9 @@ def main() -> int:
 
     if result.ok:
         was_failing = state.get("last_ok") is False
-        if (
-            args.recover
-            and was_failing
-            and bot_token
-            and admins
-            and _should_notify(state, recover_key, args.cooldown)
-        ):
-            text = (
-                f"🟢 <b>Мониторинг воркера</b>\n<code>{args.url}</code>\n\n"
-                "Снова в норме"
-                + (f" ({result.message})" if result.message not in ("ok", "") else ".")
+        if args.recover and was_failing and bot_token and admins and _should_notify(state, recover_key, args.cooldown):
+            text = f"🟢 <b>Мониторинг воркера</b>\n<code>{args.url}</code>\n\nСнова в норме" + (
+                f" ({result.message})" if result.message not in ("ok", "") else "."
             )
             notify_admins(bot_token, admins, text)
             state[recover_key] = time.time()

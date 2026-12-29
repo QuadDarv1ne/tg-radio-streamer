@@ -6,6 +6,7 @@
   python scripts/check_worker.py https://my-radio.fly.dev --token "$CONTROL_TOKEN"
   python scripts/check_worker.py https://my-radio.fly.dev --token "$CONTROL_TOKEN" --expect-running
 """
+
 from __future__ import annotations
 
 import argparse

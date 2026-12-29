@@ -1,4 +1,5 @@
 """Тесты: конструктор StreamerWorker не блокирует сеть, точки входа проверяют источник асинхронно."""
+
 from __future__ import annotations
 
 import asyncio

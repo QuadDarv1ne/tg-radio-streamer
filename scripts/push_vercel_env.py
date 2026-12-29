@@ -6,6 +6,7 @@
 
 После успеха: Vercel → Deployments → Redeploy (или vercel --prod).
 """
+
 from __future__ import annotations
 
 import argparse

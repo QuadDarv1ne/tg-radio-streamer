@@ -1,4 +1,5 @@
 """bot.sync_dispatch — разбор апдейтов для Netlify."""
+
 from __future__ import annotations
 
 from unittest.mock import MagicMock

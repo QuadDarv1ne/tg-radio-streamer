@@ -1,4 +1,5 @@
 """Помощники asyncio (в первую очередь шум ProactorEventLoop на Windows)."""
+
 from __future__ import annotations
 
 import logging

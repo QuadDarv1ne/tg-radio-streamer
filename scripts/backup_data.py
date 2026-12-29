@@ -5,6 +5,7 @@
   python scripts/backup_data.py
   python scripts/backup_data.py --data-dir /app/data --keep 10
 """
+
 from __future__ import annotations
 
 import argparse
