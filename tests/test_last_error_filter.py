@@ -109,6 +109,46 @@ def test_last_error_real_error_after_live_hls_noise(tmp_path) -> None:
     assert "Connection timed out" in proc.last_error
 
 
+def test_last_error_skips_repeated_line(tmp_path) -> None:
+    """«Last message repeated N times» — отсылка к предыдущей строке, не ошибка."""
+    proc = _make_proc(
+        tmp_path,
+        [
+            "[hls @ 0x1] skipping 2 segments ahead, expired from playlists",
+            "    Last message repeated 6 times",
+        ],
+    )
+    assert proc.last_error == ""
+
+
+def test_last_error_ignores_previous_session(tmp_path) -> None:
+    """Финальные строки прошлой сессии (до маркера спавна) не переживают
+    рестарт: после «Nothing was written» убитого процесса и маркера новой
+    сессии last_error пуст, пока новая сессия не напишет ошибку."""
+    proc = _make_proc(
+        tmp_path,
+        [
+            "[out#0/tee @ 0x1] Nothing was written into output file, "
+            "because at least one of its streams received no packets.",
+            worker_mod._SESSION_MARKER,
+        ],
+    )
+    assert proc.last_error == ""
+
+
+def test_last_error_session_marker_shows_new_session_error(tmp_path) -> None:
+    """Ошибка из текущей сессии (после маркера) показывается нормально."""
+    proc = _make_proc(
+        tmp_path,
+        [
+            "[out#0/tee @ 0x1] Nothing was written into output file.",
+            worker_mod._SESSION_MARKER,
+            "[rtmp @ 0x2] Connection timed out",
+        ],
+    )
+    assert "Connection timed out" in proc.last_error
+
+
 def test_last_error_real_error_after_header_noise(tmp_path) -> None:
     """Реальная ошибка после безвредных предупреждений всё равно показывается."""
     proc = _make_proc(

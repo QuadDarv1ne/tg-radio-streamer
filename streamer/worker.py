@@ -121,7 +121,17 @@ _FFMPEG_NOISE_RE = re.compile(
     # эфира, идёт парой «skipping N segments ahead» + «timestamp discontinuity».
     r"|skipping \d+ segments ahead, expired from playlists"
     r"|timestamp discontinuity \(stream id=\d+\)"
+    # Строки-повторы ffmpeg («Last message repeated N times») — отсылка к
+    # предыдущей строке, а не самостоятельное сообщение.
+    r"|^Last message repeated \d+ times?$"
+    # Маркер сессии, который мы пишем в лог при каждом спавне.
+    r"|=== ffmpeg session started ==="
 )
+
+# last_error ищет только в текущей сессии: строки до маркера — от прошлой
+# сессии (например, финальные сообщения убитого рестартом процесса) и не
+# должны показываться в /status после рестарта.
+_SESSION_MARKER = "=== ffmpeg session started ==="
 
 
 def _trim_log_tail(path: str, keep_bytes: int) -> None:
@@ -183,6 +193,12 @@ class FFmpegProcess:
         # ошибку, которой больше нет
         _trim_log_tail(self.log_path, 200 * 1024)
         self._last_error_cache = None
+        # Маркер сессии: last_error не смотрит в лог выше этой строки, чтобы
+        # финальные сообщения прошлой сессии (например, «Nothing was written
+        # into output file» убитого рестартом процесса) не висели в /status
+        # до первой содержательной строки новой сессии.
+        with open(self.log_path, "ab") as fh:
+            fh.write(f"{_SESSION_MARKER}\n".encode())
         self._log_fh = open(self.log_path, "ab")
         try:
             self.proc = await asyncio.create_subprocess_exec(
@@ -225,6 +241,9 @@ class FFmpegProcess:
                 size = fh.tell()
                 fh.seek(max(0, size - 4000))
                 lines = fh.read().decode("utf-8", errors="replace").strip().splitlines()
+            # только текущая сессия: всё до маркера спавна — прошлые сессии
+            if _SESSION_MARKER in lines:
+                lines = lines[lines.index(_SESSION_MARKER) + 1 :]
             value = ""
             for line in reversed(lines):
                 text = line.strip()
