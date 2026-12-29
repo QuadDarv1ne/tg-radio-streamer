@@ -81,6 +81,34 @@ def test_last_error_skips_hls_id3_noise(tmp_path) -> None:
     assert proc.last_error == ""
 
 
+def test_last_error_skips_live_hls_noise(tmp_path) -> None:
+    """Live-HLS: сегменты истекают из плейлиста («skipping N segments ahead»),
+    ffmpeg перевычисляет offset аудио («timestamp discontinuity») — рутина
+    работающего эфира, шла в last_error vkplay парами."""
+    proc = _make_proc(
+        tmp_path,
+        [
+            "[hls @ 0x1] skipping 2 segments ahead, expired from playlists",
+            "[aist#0:0/aac @ 0x2] timestamp discontinuity (stream id=0): 11981492, new offset= -131796425",
+            "[hls @ 0x3] skipping 1 segments ahead, expired from playlists",
+        ],
+    )
+    assert proc.last_error == ""
+
+
+def test_last_error_real_error_after_live_hls_noise(tmp_path) -> None:
+    """Реальная ошибка после live-HLS шума всё равно показывается."""
+    proc = _make_proc(
+        tmp_path,
+        [
+            "[hls @ 0x1] skipping 2 segments ahead, expired from playlists",
+            "[aist#0:0/aac @ 0x2] timestamp discontinuity (stream id=0): 11981492, new offset= -131796425",
+            "[https @ 0x3] Connection timed out",
+        ],
+    )
+    assert "Connection timed out" in proc.last_error
+
+
 def test_last_error_real_error_after_header_noise(tmp_path) -> None:
     """Реальная ошибка после безвредных предупреждений всё равно показывается."""
     proc = _make_proc(

@@ -116,6 +116,11 @@ _FFMPEG_NOISE_RE = re.compile(
     # HLS-источники (vkplay и др.): смена ID3-метаданных в аудио-потоке не
     # поддерживается декодером — безвредно, звук идёт мимо метаданных.
     r"|Changing ID3 metadata.*not implemented"
+    # Live-HLS: сегменты постоянно истекают из плейлиста, ffmpeg перепрыгивает
+    # их и перевычисляет timestamp-offset аудиопотока — рутина работающего
+    # эфира, идёт парой «skipping N segments ahead» + «timestamp discontinuity».
+    r"|skipping \d+ segments ahead, expired from playlists"
+    r"|timestamp discontinuity \(stream id=\d+\)"
 )
 
 
