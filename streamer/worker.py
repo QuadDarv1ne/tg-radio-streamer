@@ -17,7 +17,7 @@ from typing import Any
 import uvicorn
 from bot.retunefm import is_retunefm_station_page, resolve_retunefm_page
 from bot.source_verify import probe_radio_url
-from bot.station_health import load_health, run_station_probe
+from bot.station_health import effective_catalog_stations, load_health, run_station_probe
 from bot.stations import default_station, station_for_source
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
@@ -30,7 +30,7 @@ from .events import EventLog, record
 from .favorites import load_favorites, save_favorites, toggle_favorite
 from .ffmpeg import build_args, detect_encoders, probe_encoder_works, resolve_video_encoder
 from .fs_util import file_mtime
-from .log_util import tail_lines, truncate_log_if_large
+from .log_util import prune_logs_by_age, tail_lines, truncate_log_if_large
 from .metrics import render_prometheus
 from .notify import Notifier
 from .proc_util import kill_process_tree, kill_process_tree_async, popen_flags
@@ -336,6 +336,11 @@ class StreamerWorker:
         self._resources_cache: tuple[float, dict[str, Any]] | None = None
         # журнал событий: падения/ротации/смены станций — история для /events
         self.events = EventLog(cfg.data_dir)
+        # Failover источника: primary — последний источник, выбранный вручную
+        # (или стартовый), failover_url — станция, на которую ушли при его смерти.
+        self._failover_primary = self.source
+        self._failover_url = ""  # непусто = сейчас стримим резерв
+        self._failover_ok_streak = 0
 
     def _resolved_cover(self, *, ttl: float = 5.0, source: str = "") -> tuple[str, str, str | None]:
         """resolve_video_cover с TTL-кэшем: /health и /metrics дёргают его часто,
@@ -643,7 +648,11 @@ class StreamerWorker:
             await asyncio.sleep(1.0)
         names = tuple(sorted(t.name for t in targets))
         urls = [t.url for t in targets]
-        log_path = os.path.join(self.cfg.data_dir, "logs", "_fanout.log")
+        log_dir = os.path.join(self.cfg.data_dir, "logs")
+        removed = prune_logs_by_age(log_dir, self.cfg.log_max_age_days)
+        if removed:
+            log.info("fanout: ротация логов по возрасту: %s", ", ".join(removed))
+        log_path = os.path.join(log_dir, "_fanout.log")
         truncate_log_if_large(log_path, self.cfg.log_max_mb * 1024 * 1024)
         args = [
             self.cfg.ffmpeg_bin,
@@ -704,6 +713,93 @@ class StreamerWorker:
             except Exception:  # noqa: BLE001
                 log.exception("Ошибка автопроверки станций")
             await asyncio.sleep(interval)
+
+    async def watch_failover(self) -> None:
+        """Failover источника: периодический probe, уход на резерв, возврат домой.
+
+        Схема: пока FAILOVER_PROBE_INTERVAL > 0, раз в интервал проверяем
+        текущий источник. Если стримим primary и он умер — переходим на живую
+        станцию каталога (первая из health-порядка). Если стримим резерв и
+        primary ответил FAILOVER_RETURN_SUCCESSES раз подряд — возвращаемся.
+        """
+        interval = float(self.cfg.failover_probe_interval)
+        if interval <= 0:
+            return
+        await asyncio.sleep(min(60.0, interval))  # дать стриму подняться
+        while True:
+            try:
+                await self._failover_tick()
+            except Exception:  # noqa: BLE001
+                log.exception("Ошибка в failover-цикле")
+            await asyncio.sleep(max(30.0, interval))
+
+    async def _pick_fallback(self) -> str:
+        """Живая станция каталога для резерва: health-порядок, исключая текущий URL.
+
+        Дефолтная станция (cfg.radio_url / Radio Paradise) — последний шанс,
+        но тоже с probe: уходить вслепую на непроверенный URL нельзя.
+        """
+        current = (self.source or "").strip()
+        candidates = [st.url for st in effective_catalog_stations(data_dir=self.cfg.data_dir)]
+        last_resort = (self.cfg.radio_url or "").strip() or default_station().url
+        if last_resort and last_resort not in candidates:
+            candidates.append(last_resort)
+        for url in candidates:
+            if url == current or url == self._failover_url:
+                continue
+            ok, _ = await asyncio.to_thread(probe_radio_url, url, timeout=self.cfg.failover_probe_timeout)
+            if ok:
+                return url
+        return ""
+
+    async def _failover_tick(self) -> None:
+        primary = self._failover_primary or self.source
+        if not primary:
+            return
+        ok, detail = await asyncio.to_thread(probe_radio_url, primary, timeout=self.cfg.failover_probe_timeout)
+        if self._failover_url:
+            # стримим резерв: следим за primary — N успехов подряд → возврат
+            if ok:
+                self._failover_ok_streak += 1
+                if self._failover_ok_streak >= self.cfg.failover_return_successes:
+                    log.info("Failover: primary %s вернулся — возвращаюсь", mask_url(primary))
+                    self._failover_url = ""
+                    self._failover_ok_streak = 0
+                    record(self.events, "failover_return", f"→ {mask_url(primary)}")
+                    self.notifier.notify(
+                        "fo:ret",
+                        f"🔄 Источник восстановился — возвращаюсь на <b>{mask_url(primary)}</b>.",
+                    )
+                    await self._apply_failover_source(primary)
+                return
+            self._failover_ok_streak = 0
+            return
+        if ok:
+            return
+        # primary умер: выбираем живой резерв и уходим
+        log.warning("Failover: primary %s недоступен (%s)", mask_url(primary), detail)
+        fallback = await self._pick_fallback()
+        if not fallback or fallback == primary:
+            log.warning("Failover: живого резерва не нашлось — остаюсь на месте")
+            return
+        self._failover_url = fallback
+        self._failover_ok_streak = 0
+        record(self.events, "failover", f"{mask_url(primary)} → {mask_url(fallback)} ({detail})")
+        self.notifier.notify(
+            "fo:out",
+            f"🔴 Источник <b>{mask_url(primary)}</b> недоступен ({detail}). "
+            f"Временно перешёл на <b>{mask_url(fallback)}</b>.",
+        )
+        await self._apply_failover_source(fallback)
+
+    async def _apply_failover_source(self, url: str) -> None:
+        """Сменить источник без сброса failover-состояния (в отличие от set_source)."""
+        self.source = url
+        self._save_source(url)
+        st = station_for_source(url)
+        self._save_source_station(st.id if st else "")
+        self._cover_cache = None
+        await self._sync_enabled_streams(force=True)
 
     async def watch_data_files(self) -> None:
         """При WATCH_DATA_FILES=1 перечитывает targets/source после правок на диске."""
@@ -791,7 +887,11 @@ class StreamerWorker:
             elif getattr(old, "spawn_pid", None):
                 await kill_process_tree_async(old.spawn_pid)
             await old.release()
-        # ротация: разросшийся лог прошлой сессии обрезаем до хвоста (LOG_MAX_MB)
+        # ротация: разросшийся лог прошлой сессии обрезаем до хвоста (LOG_MAX_MB),
+        # логи старше LOG_MAX_AGE_DAYS дней удаляем
+        removed = prune_logs_by_age(os.path.join(self.cfg.data_dir, "logs"), self.cfg.log_max_age_days)
+        if removed:
+            log.info("[%s] ротация логов по возрасту: %s", target.name, ", ".join(removed))
         truncate_log_if_large(
             os.path.join(self.cfg.data_dir, "logs", f"{target.name}.log"),
             self.cfg.log_max_mb * 1024 * 1024,
@@ -1039,6 +1139,10 @@ class StreamerWorker:
         picked = station_for_source(url)
         self._save_source_station(picked.id if picked else "")
         self._cover_cache = None  # новая станция — новая обложка без TTL-задержки
+        # ручной выбор перекрывает failover: это новый primary, резерв не нужен
+        self._failover_primary = url
+        self._failover_url = ""
+        self._failover_ok_streak = 0
         record(self.events, "source_change", mask_url(url), name="worker")
         await self._sync_enabled_streams(force=True)
         self._sync_data_mtimes()
@@ -1081,6 +1185,11 @@ class StreamerWorker:
         source_changed = bool(new_src and new_src != self.source)
         if new_src:
             self.source = new_src
+        if source_changed:
+            # правка source.txt с диска — ручное действие, сбрасываем failover
+            self._failover_primary = new_src
+            self._failover_url = ""
+            self._failover_ok_streak = 0
 
         known = {t.name for t in self.store.all()}
         for name in list(self.processes.keys()):
@@ -1159,6 +1268,14 @@ class StreamerWorker:
             "worker_uptime": int(time.monotonic() - self._started_at),
             "resources": self._resources(),
             "targets": targets,
+            # failover: primary — источник, выбранный вручную; failover_url
+            # непустой = сейчас временно стримим резерв (source == failover_url)
+            "failover": {
+                "enabled": self.cfg.failover_probe_interval > 0,
+                "primary": mask_url(self._failover_primary),
+                "active": bool(self._failover_url),
+                "fallback": mask_url(self._failover_url) if self._failover_url else "",
+            },
         }
 
     async def shutdown(self) -> None:
@@ -1544,6 +1661,7 @@ async def run_worker(cfg: WorkerConfig, host: str | None = None, port: int | Non
     watchdog_task = asyncio.create_task(worker.watchdog())
     data_watch_task = asyncio.create_task(worker.watch_data_files())
     probe_task = asyncio.create_task(worker.watch_station_probe())
+    failover_task = asyncio.create_task(worker.watch_failover())
     try:
         await admin_probe
     except Exception:
@@ -1551,7 +1669,7 @@ async def run_worker(cfg: WorkerConfig, host: str | None = None, port: int | Non
     try:
         await server.serve()
     finally:
-        for task in (watchdog_task, data_watch_task, probe_task):
+        for task in (watchdog_task, data_watch_task, probe_task, failover_task):
             task.cancel()
             try:
                 await task

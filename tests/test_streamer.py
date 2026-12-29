@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import time
 
 import pytest
 import streamer.worker as worker_mod
@@ -716,3 +718,51 @@ def test_config_log_max_mb_validation() -> None:
     with pytest.raises(ValueError, match="LOG_MAX_MB"):
         WorkerConfig(log_max_mb=-1).validate()
     WorkerConfig(log_max_mb=0).validate()  # 0 = без ротации, валидно
+
+
+def test_prune_logs_by_age(tmp_path) -> None:
+    from streamer.log_util import prune_logs_by_age
+
+    log_dir = tmp_path / "logs"
+    log_dir.mkdir()
+    old = log_dir / "old.log"
+    old.write_text("old", encoding="utf-8")
+    fresh = log_dir / "fresh.log"
+    fresh.write_text("fresh", encoding="utf-8")
+    other = log_dir / "keep.txt"
+    other.write_text("not a log", encoding="utf-8")
+    two_weeks_ago = time.time() - 15 * 86400
+    os.utime(old, (two_weeks_ago, two_weeks_ago))
+    # старый .log удаляется, свежий и не-.log остаются
+    assert prune_logs_by_age(str(log_dir), 14) == ["old.log"]
+    assert not old.exists()
+    assert fresh.exists()
+    assert other.exists()
+    # 0 — ротация выключена
+    os.utime(fresh, (two_weeks_ago, two_weeks_ago))
+    assert prune_logs_by_age(str(log_dir), 0) == []
+    assert fresh.exists()
+    # несуществующий каталог — не падает
+    assert prune_logs_by_age(str(tmp_path / "nope"), 14) == []
+
+
+def test_config_log_max_age_days_validation() -> None:
+    with pytest.raises(ValueError, match="LOG_MAX_AGE_DAYS"):
+        WorkerConfig(log_max_age_days=-1).validate()
+    WorkerConfig(log_max_age_days=0).validate()  # 0 = без ротации по возрасту
+
+
+def test_spawn_prunes_old_logs(tmp_path, monkeypatch) -> None:
+    """Перед новым спавном логи старше LOG_MAX_AGE_DAYS дней удаляются."""
+    monkeypatch.setattr(worker_mod, "FFmpegProcess", FakeProc)
+    cfg = WorkerConfig(data_dir=str(tmp_path), video_mode="black", log_max_age_days=14)
+    worker = StreamerWorker(cfg)
+    worker.store.upsert("tg", "rtmps://x/y:KEY", enabled=True)
+    log_dir = tmp_path / "logs"
+    log_dir.mkdir(exist_ok=True)
+    stale = log_dir / "stale.log"
+    stale.write_text("stale", encoding="utf-8")
+    two_weeks_ago = time.time() - 15 * 86400
+    os.utime(stale, (two_weeks_ago, two_weeks_ago))
+    asyncio.run(worker._spawn(worker.store.get("tg")))
+    assert not stale.exists()

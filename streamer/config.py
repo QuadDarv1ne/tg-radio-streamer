@@ -82,6 +82,9 @@ class WorkerConfig:
     # Ротация логов ffmpeg (data/logs/*.log): при превышении лимита хвост обрезается
     # перед новым спавном. 0 — не обрезать вовсе.
     log_max_mb: int = field(default_factory=lambda: int(os.getenv("LOG_MAX_MB", "5")))
+    # Ротация по возрасту: логи старше этого количества дней удаляются перед
+    # новым спавном. 0 — ротация по возрасту выключена.
+    log_max_age_days: int = field(default_factory=lambda: int(os.getenv("LOG_MAX_AGE_DAYS", "14")))
 
     # Период проверок watchdog (жив ли ffmpeg), секунды.
     watchdog_interval: float = field(default_factory=lambda: float(os.getenv("WATCHDOG_INTERVAL", "5")))
@@ -102,6 +105,14 @@ class WorkerConfig:
     )
     station_probe_timeout: float = field(default_factory=lambda: float(os.getenv("STATION_PROBE_TIMEOUT", "12")))
 
+    # Failover источника: периодический probe текущего потока (секунды, 0 — выключено).
+    # При смерти источника воркер сам переходит на живую станцию каталога и
+    # возвращает исходный, когда тот снова отвечает (N успехов подряд).
+    failover_probe_interval: float = field(default_factory=lambda: float(os.getenv("FAILOVER_PROBE_INTERVAL", "120")))
+    failover_probe_timeout: float = field(default_factory=lambda: float(os.getenv("FAILOVER_PROBE_TIMEOUT", "8")))
+    # Сколько успехов подряд должно пройти, чтобы вернуться на исходный источник.
+    failover_return_successes: int = field(default_factory=lambda: int(os.getenv("FAILOVER_RETURN_SUCCESSES", "2")))
+
     def validate(self) -> None:
         import logging
 
@@ -119,5 +130,13 @@ class WorkerConfig:
             raise ValueError("WATCH_DATA_INTERVAL должен быть не меньше 2 секунд")
         if self.log_max_mb < 0:
             raise ValueError("LOG_MAX_MB должен быть 0 (без ротации) или положительным числом мегабайт")
+        if self.log_max_age_days < 0:
+            raise ValueError("LOG_MAX_AGE_DAYS должен быть 0 (без ротации по возрасту) или положительным числом дней")
         if self.watchdog_interval < 1.0:
             raise ValueError("WATCHDOG_INTERVAL должен быть не меньше 1 секунды")
+        if self.failover_probe_interval < 0:
+            raise ValueError("FAILOVER_PROBE_INTERVAL должен быть 0 (выключено) или положительным числом секунд")
+        if self.failover_probe_interval and self.failover_probe_interval < 30.0:
+            raise ValueError("FAILOVER_PROBE_INTERVAL должен быть не меньше 30 секунд (не спамим источник probe'ами)")
+        if self.failover_return_successes < 1:
+            raise ValueError("FAILOVER_RETURN_SUCCESSES должен быть не меньше 1")
