@@ -27,7 +27,11 @@ def fetch_worker_json(base_url: str, path: str, token: str = "", *, timeout: flo
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             body = resp.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")[:500]
+        try:
+            detail = exc.read().decode("utf-8", errors="replace")[:500]
+        finally:
+            # HTTPError держит открытый дескриптор ответа — без close он течёт до GC
+            exc.close()
         raise RuntimeError(f"HTTP {exc.code}: {detail}") from exc
     except urllib.error.URLError as exc:
         raise RuntimeError(f"воркер недоступен: {exc.reason}") from exc

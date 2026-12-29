@@ -197,7 +197,11 @@ def test_target_store_roundtrip(tmp_path) -> None:
     assert reloaded.get("tg") is None
 
 
-def test_add_target_backups_existing_targets(tmp_path) -> None:
+def test_add_target_backups_existing_targets(tmp_path, monkeypatch) -> None:
+    # Без патча add_target() запускал РЕАЛЬНЫЙ ffmpeg (цель enabled=True ->
+    # _sync_enabled_streams -> _spawn) — зомби-процесс оставался на машине.
+    monkeypatch.setattr(worker_mod, "FFmpegProcess", FakeProc)
+
     async def _run() -> None:
         cfg = WorkerConfig()
         cfg.data_dir = str(tmp_path)

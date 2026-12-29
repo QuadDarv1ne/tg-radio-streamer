@@ -53,7 +53,11 @@ class SyncRemoteController:
                     text = resp.read().decode("utf-8", errors="replace")
                 break
             except urllib.error.HTTPError as exc:
-                text = exc.read().decode("utf-8", errors="replace")
+                try:
+                    text = exc.read().decode("utf-8", errors="replace")
+                finally:
+                    # HTTPError держит открытый дескриптор ответа — без close он течёт до GC
+                    exc.close()
                 try:
                     detail = json.loads(text).get("detail", text)
                 except ValueError:
