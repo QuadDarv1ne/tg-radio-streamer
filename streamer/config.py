@@ -45,8 +45,12 @@ class WorkerConfig:
     # (аппаратный GPU — существенно меньше нагрузка на CPU, картинка всё равно чёрная).
     video_encoder: str = field(default_factory=lambda: os.getenv("VIDEO_ENCODER", "libx264"))
 
-    # AAC при перекодировании MP3/FLAC: 128k достаточно для Telegram и легче для CPU.
-    audio_aac_bitrate: str = field(default_factory=lambda: os.getenv("AUDIO_AAC_BITRATE", "128k"))
+    # AAC при перекодировании MP3/FLAC: 192k для музыкального радио (источники 320k).
+    audio_aac_bitrate: str = field(default_factory=lambda: os.getenv("AUDIO_AAC_BITRATE", "192k"))
+    # Нормализация громкости EBU R128 (loudnorm): единая громкость всех станций.
+    audio_loudnorm: bool = field(
+        default_factory=lambda: os.getenv("AUDIO_LOUDNORM", "1").lower() in ("1", "true", "yes", "on")
+    )
     # Лимит потоков libx264/aac на процесс (0 — авто ffmpeg).
     ffmpeg_threads: int = field(default_factory=lambda: int(os.getenv("FFMPEG_THREADS", "0")))
     # Один ffmpeg на все цели (tee). Для Telegram RTMP стабильнее отдельный процесс на цель.

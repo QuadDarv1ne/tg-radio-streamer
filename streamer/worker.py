@@ -438,6 +438,7 @@ class StreamerWorker:
             "video_fps": fps,
             "video_bitrate": bitrate,
             "audio_aac_bitrate": self.cfg.audio_aac_bitrate,
+            "audio_loudnorm": self.cfg.audio_loudnorm,
             "ffmpeg_threads": self.cfg.ffmpeg_threads,
             "video_encoder": self.video_encoder,
         }
@@ -487,6 +488,7 @@ class StreamerWorker:
             "video_fps": fps,
             "video_bitrate": bitrate,
             "audio_aac_bitrate": self.cfg.audio_aac_bitrate,
+            "audio_loudnorm": self.cfg.audio_loudnorm,
             "ffmpeg_threads": self.cfg.ffmpeg_threads,
             "video_encoder": self.video_encoder,
         }

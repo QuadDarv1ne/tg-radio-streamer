@@ -70,15 +70,63 @@ def test_needs_audio_transcode() -> None:
     assert needs_audio_transcode("file:///tmp/x.mp3")
 
 
-def test_build_args_mp3_transcodes_to_aac() -> None:
+def test_build_args_mp3_transcodes_to_aac(monkeypatch) -> None:
+    # build_args берёт дефолт из сигнатуры (не из env): 192k для музыкального радио
     args = build_args(
         source_url="https://europaplus.hostingradio.ru:8014/europaplus320.mp3",
         target_url="rtmps://x/y:KEY",
+        audio_aac_bitrate="192k",
     )
     assert args[args.index("-c:a") + 1] == "aac"
-    assert args[args.index("-b:a") + 1] == "128k"
+    assert args[args.index("-b:a") + 1] == "192k"
     assert args[args.index("-ar") + 1] == "44100"
     assert "aresample=async=1" in args[args.index("-af") + 1]
+    assert "loudnorm" not in args[args.index("-af") + 1]  # по умолчанию выкл. в build_args
+
+
+def test_worker_config_audio_defaults(monkeypatch) -> None:
+    """Дефолты качества: AAC 192k, loudnorm включён; env перекрывает."""
+    from streamer.config import WorkerConfig
+
+    monkeypatch.delenv("AUDIO_AAC_BITRATE", raising=False)
+    monkeypatch.delenv("AUDIO_LOUDNORM", raising=False)
+    cfg = WorkerConfig()
+    assert cfg.audio_aac_bitrate == "192k"
+    assert cfg.audio_loudnorm is True
+
+    monkeypatch.setenv("AUDIO_AAC_BITRATE", "256k")
+    monkeypatch.setenv("AUDIO_LOUDNORM", "0")
+    cfg2 = WorkerConfig()
+    assert cfg2.audio_aac_bitrate == "256k"
+    assert cfg2.audio_loudnorm is False
+
+
+def test_worker_encode_kwargs_pass_audio_flags(monkeypatch, tmp_path) -> None:
+    """worker передаёт audio_loudnorm/audio_aac_bitrate в build_args (оба пути)."""
+    monkeypatch.delenv("AUDIO_AAC_BITRATE", raising=False)
+    monkeypatch.delenv("AUDIO_LOUDNORM", raising=False)
+    w = _make_worker(tmp_path)
+    kw = w._ffmpeg_encode_kwargs()
+    assert kw["audio_aac_bitrate"] == "192k"
+    assert kw["audio_loudnorm"] is True
+
+
+def test_build_args_loudnorm_appended_to_af() -> None:
+    """AUDIO_LOUDNORM=1: loudnorm EBU R128 в -af после aresample."""
+    args = build_args(
+        source_url="https://stream.radioparadise.com/aac-320",
+        target_url="rtmps://x/y:KEY",
+        audio_loudnorm=True,
+    )
+    af = args[args.index("-af") + 1]
+    assert "aresample=async=1" in af
+    assert "loudnorm=I=-16:TP=-1.5:LRA=11:linear=true" in af
+    assert af.index("aresample") < af.index("loudnorm")  # ресемпл до нормализации
+
+
+def test_build_args_loudnorm_off_by_default() -> None:
+    args = build_args(source_url="https://x/aac", target_url="rtmp://x", audio_loudnorm=False)
+    assert "loudnorm" not in args[args.index("-af") + 1]
 
 
 def test_build_args_image_prescaled_skips_scale(tmp_path) -> None:
@@ -131,7 +179,7 @@ def test_build_args_encoder_default_libx264_keeps_profile() -> None:
     )
     assert args[args.index("-c:v") + 1] == "libx264"
     assert args[args.index("-profile:v") + 1] == "baseline"
-    assert args[args.index("-preset") + 1] == "ultrafast"
+    assert args[args.index("-preset") + 1] == "superfast"
 
 
 def test_build_args_libx264_cbr_bitrate() -> None:

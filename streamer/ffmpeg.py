@@ -152,7 +152,7 @@ def resolve_video_encoder(requested: str, available: list[str], *, probe=None) -
 def _video_encoder_args(encoder: str, *, gop: int, fps: int, bitrate: str) -> list[str]:
     """Ключи кодирования под конкретный H.264-энкодер.
 
-    libx264 — программный (baseline + ultrafast + жёсткий CBR);
+    libx264 — программный (baseline + superfast + жёсткий CBR);
     h264_amf / h264_nvenc / h264_qsv — аппаратные GPU-энкодеры: у каждого
     свои ключи rate-control и набор поддерживаемых опций (x264-параметры
     и -keyint_min им не подходят).
@@ -230,14 +230,15 @@ def _video_encoder_args(encoder: str, *, gop: int, fps: int, bitrate: str) -> li
             "-bufsize",
             _double_bitrate(bitrate),
         ]
-    # libx264 и прочие программные: baseline + ultrafast, CBR
+    # libx264 и прочие программные: baseline + superfast, CBR
     # (minrate=maxrate=b:v + nal-hrd=cbr): на статике ABR не добирает битрейт,
-    # и VK Play Live видит 400k вместо заданных 800k.
+    # и VK Play Live видит 400k вместо заданных 800k. superfast вместо ultrafast:
+    # на статичной картинке с tune stillimage кодирование лёгкое, а качество/битрейт лучше.
     return [
         "-profile:v",
         "baseline",
         "-preset",
-        "ultrafast",
+        "superfast",
         "-tune",
         "stillimage",
         "-pix_fmt",
@@ -279,16 +280,18 @@ def build_args(
     video_fps: str = "10",
     video_bitrate: str = "80k",
     audio_aac_bitrate: str = "128k",
+    audio_loudnorm: bool = False,
     ffmpeg_threads: int = 0,
     video_encoder: str = "libx264",
 ) -> list[str]:
     """Аргументы ffmpeg для одной цели.
 
     - звук всегда в AAC-LC 44.1 kHz stereo (Telegram RTMP);
+    - audio_loudnorm — нормализация громкости EBU R128 (единая громкость станций);
     - `-reconnect*` — автопереподключение к радио-источнику при обрывах;
     - `-re` только на радио (как в radio.ps1): второй `-re` на картинке даёт паузы и обрывы;
     - yuv420p tv-range: JPEG full-range (yuvj) Telegram часто показывает без звука;
-    - видеодорожка 640x360@10fps: libx264 ultrafast (CPU) или h264_amf (GPU, AMD) —
+    - видеодорожка 640x360@10fps: libx264 superfast (CPU) или h264_amf (GPU, AMD) —
       Telegram стабильнее держит соединение, когда в потоке есть видеодорожка.
     """
     if tee_urls:
@@ -373,9 +376,14 @@ def build_args(
         args += ["-map", "0:a:0", "-map_metadata", "-1"]
 
     if needs_audio_transcode(source_url):
+        af = "aresample=async=1:min_hard_comp=0.100000:first_pts=0"
+        if audio_loudnorm:
+            # EBU R128: I=-16 LUFS (стандарт стриминга), TP=-1.5 dBTP от клиппинга.
+            # Линейный режим (linear=true) не меняет динамику, только усиление.
+            af += ",loudnorm=I=-16:TP=-1.5:LRA=11:linear=true"
         args += [
             "-af",
-            "aresample=async=1:min_hard_comp=0.100000:first_pts=0",
+            af,
             "-c:a",
             "aac",
             "-b:a",
