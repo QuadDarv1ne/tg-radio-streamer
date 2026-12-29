@@ -551,13 +551,24 @@ class StreamerWorker:
                 return False
         return True
 
-    async def _spawn_fanout(self, targets: list[Target]) -> None:
+    async def _spawn_fanout(
+        self,
+        targets: list[Target],
+        *,
+        prev_restarts: int | None = None,
+        prev_crashed: bool | None = None,
+    ) -> None:
         if len(targets) < 2:
             raise ValueError("fanout: нужно минимум 2 цели")
         # счётчик рестартов и флаг сбоя наследуются, как в _spawn: иначе
-        # watchdog-рестарт fanout каждый раз обнулял статистику
-        prev_restarts = max((p.restarts for p in self.processes.values() if p), default=0)
-        prev_crashed = any(p.crashed for p in self.processes.values() if p)
+        # watchdog-рестарт fanout каждый раз обнулял статистику.
+        # Явные prev_* из watchdog приоритетны: к моменту вызова старые
+        # процессы уже сняты с self.processes (pop до spawn) и максимум
+        # по словарю всегда давал 0.
+        if prev_restarts is None:
+            prev_restarts = max((p.restarts for p in self.processes.values() if p), default=0)
+        if prev_crashed is None:
+            prev_crashed = any(p.crashed for p in self.processes.values() if p)
         killed = 0
         for t in targets:
             killed += await kill_orphan_ffmpeg_publishers_async(t.url)
@@ -1152,6 +1163,17 @@ class StreamerWorker:
             and not proc.stop_requested
             and (not is_fanout or all(self.processes.get(n) is proc for n in names))
         )
+        if running_ok and is_fanout and proc is not None:
+            # ffmpeg 6.x (Ubuntu 24.04) при ошибке slave пишет «continuing with N/M
+            # slaves» и живёт дальше — отвалившийся эфир остаётся мёртвым молча
+            # (на ffmpeg 9 тот же сценарий даёт «aborting»). Детектируем строку в
+            # свежем хвосте лога и перезапускаем группу принудительно.
+            if "continuing with" in proc.last_error and "Slave muxer" in proc.last_error:
+                running_ok = False
+                log.warning(
+                    "[%s] tee потерял slave («continuing»), форсирую рестарт группы",
+                    proc.name,
+                )
         if running_ok:
             if proc is not None and proc.crashed and proc.uptime() > 60:
                 proc.crashed = False
@@ -1194,6 +1216,11 @@ class StreamerWorker:
         if now - self._last_spawn.get(head.name, 0.0) >= wait:
             try:
                 if is_fanout:
+                    # счётчики старого процесса до его снятия: pop ниже удалит
+                    # его из self.processes, и наследование внутри _spawn_fanout
+                    # обнулилось бы
+                    prev_restarts = proc.restarts if proc is not None else 0
+                    prev_crashed = proc.crashed if proc is not None else False
                     # снять только процессы этой группы
                     for n in names:
                         p = self.processes.pop(n, None)
@@ -1201,7 +1228,7 @@ class StreamerWorker:
                             await p.stop()
                         if p:
                             await p.release()
-                    await self._spawn_fanout(group)
+                    await self._spawn_fanout(group, prev_restarts=prev_restarts, prev_crashed=prev_crashed)
                 else:
                     for t in group:
                         await self._spawn(t)
