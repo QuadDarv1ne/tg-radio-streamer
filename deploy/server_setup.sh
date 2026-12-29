@@ -35,7 +35,9 @@ if [ ! -f "$LOCAL_ENV_SERVER" ]; then
   exit 1
 fi
 scp -o StrictHostKeyChecking=accept-new -i "$KEY" "$LOCAL_ENV_SERVER" "maestro7it@$IP:/tmp/server_env.txt"
-$SSH 'sudo install -o radio -g radio -m 600 /tmp/server_env.txt /opt/tg-radio-streamer/.env && rm /tmp/server_env.txt && sudo sed -i "s|^CONTROL_URL=.*|CONTROL_URL=http://'"$IP"':8080|" /opt/tg-radio-streamer/.env && echo env OK'
+# CR обязателен к срезу: файл готовится на Windows и приходит с CRLF —
+# CR в значениях ломает HTTP-заголовки и сверку токена (реальный инцидент 29.12.2026)
+$SSH 'sudo sed -i "s/\r$//" /tmp/server_env.txt && sudo install -o radio -g radio -m 600 /tmp/server_env.txt /opt/tg-radio-streamer/.env && rm /tmp/server_env.txt && sudo sed -i "s|^CONTROL_URL=.*|CONTROL_URL=http://'"$IP"':8080|" /opt/tg-radio-streamer/.env && sudo sed -i "s/\r$//" /opt/tg-radio-streamer/.env && echo env OK'
 
 echo "=== 8. Обложки станций (data/art) ==="
 $SSH 'cd /opt/tg-radio-streamer && sudo mkdir -p data/art && sudo chown -R radio:radio data && sudo -u radio DATA_DIR=/opt/tg-radio-streamer/data .venv/bin/python scripts/sync_bundled_art.py | tail -1'

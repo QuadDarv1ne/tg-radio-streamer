@@ -1,4 +1,5 @@
 """Конфигурация Telegram-бота (переменные окружения / .env)."""
+
 from __future__ import annotations
 
 import os
@@ -27,14 +28,20 @@ def split_ids(raw: str) -> set[int]:
     return result
 
 
+def env_clean(name: str, default: str = "") -> str:
+    """os.getenv + срез CR: .env с CRLF-переводами оставляет CR в конце значений,
+    и такой токен/URL потом не совпадает с ожидаемым (401, «воркер недоступен»)."""
+    return os.getenv(name, default).rstrip("\r").strip()
+
+
 @dataclass
 class BotConfig:
-    bot_token: str = field(default_factory=lambda: os.getenv("TELEGRAM_BOT_TOKEN", ""))
+    bot_token: str = field(default_factory=lambda: env_clean("TELEGRAM_BOT_TOKEN"))
     admin_ids: set[int] = field(default_factory=lambda: split_ids(os.getenv("ADMIN_IDS", "")))
     # Адрес стримера-воркера для RemoteController (режим webhook на Vercel/Netlify).
     # Пусто — допустимо только для локального режима run_local.py.
-    control_url: str = field(default_factory=lambda: os.getenv("CONTROL_URL", ""))
-    control_token: str = field(default_factory=lambda: os.getenv("CONTROL_TOKEN", ""))
+    control_url: str = field(default_factory=lambda: env_clean("CONTROL_URL"))
+    control_token: str = field(default_factory=lambda: env_clean("CONTROL_TOKEN"))
     control_timeout: float = field(
         default_factory=lambda: default_control_timeout(
             os.getenv("CONTROL_URL", ""),
@@ -42,7 +49,7 @@ class BotConfig:
         )
     )
     # Секрет вебхука: Telegram шлёт его в заголовке X-Telegram-Bot-Api-Secret-Token.
-    webhook_secret: str = field(default_factory=lambda: os.getenv("WEBHOOK_SECRET", ""))
+    webhook_secret: str = field(default_factory=lambda: env_clean("WEBHOOK_SECRET"))
 
     def validate(self) -> None:
         if not self.bot_token:

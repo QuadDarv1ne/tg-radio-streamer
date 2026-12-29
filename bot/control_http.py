@@ -11,6 +11,7 @@ def extract_control_token(headers: Mapping[str, Any]) -> str:
     """Токен из X-Control-Token или Authorization: Bearer …"""
     direct = headers.get("X-Control-Token") or headers.get("x-control-token")
     if direct:
+        # strip() срезает и CR: .env с CRLF-переводами оставляет CR в значениях
         return str(direct).strip()
     auth = headers.get("Authorization") or headers.get("authorization") or ""
     auth = str(auth).strip()
@@ -23,7 +24,9 @@ def control_token_valid(headers: Mapping[str, Any], expected: str) -> bool:
     if not expected:
         return True
     supplied = extract_control_token(headers)
-    return secrets.compare_digest(supplied, expected)
+    # expected тоже чистим: .env с CRLF оставляет CR в конце значения,
+    # и compare_digest честно отвергает пару "tok" vs "tok\r"
+    return secrets.compare_digest(supplied, str(expected).strip())
 
 
 RETRYABLE_GATEWAY_STATUS = frozenset({502, 503, 504})

@@ -1205,7 +1205,9 @@ class StreamerWorker:
 
             if request.url.path in ("/", "/health", "/metrics"):
                 return await call_next(request)
-            if token and not control_token_valid(request.headers, token):
+            # токен из .env может прийти с висящим  (CRLF-файл, переносы Windows):
+            # нормализуем обе стороны, иначе compare_digest честно отвергает пары с CR
+            if token and not control_token_valid(request.headers, token.strip()):
                 return JSONResponse(
                     {
                         "detail": "Нужен заголовок X-Control-Token или Authorization: Bearer <CONTROL_TOKEN>",

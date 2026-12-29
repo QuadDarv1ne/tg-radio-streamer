@@ -21,6 +21,12 @@ except ImportError:  # pragma: no cover
 from bot.config import split_ids  # noqa: F401 — общий контракт с ботом
 
 
+def env_clean(name: str, default: str = "") -> str:
+    """os.getenv + срез CR: .env с CRLF-переводами оставляет CR в конце значений,
+    и такой «токен» потом не совпадает с честным (401) или ломает HTTP-заголовки."""
+    return os.getenv(name, default).rstrip("\r").strip()
+
+
 @dataclass
 class WorkerConfig:
     """Настройки FFmpeg-стримера и его control API."""
@@ -60,7 +66,7 @@ class WorkerConfig:
     # Control API — по нему бот (на Vercel/Netlify) управляет воркером.
     control_host: str = field(default_factory=lambda: os.getenv("CONTROL_HOST", "0.0.0.0"))
     control_port: int = field(default_factory=lambda: int(os.getenv("CONTROL_PORT", "8080")))
-    control_token: str = field(default_factory=lambda: os.getenv("CONTROL_TOKEN", ""))
+    control_token: str = field(default_factory=lambda: env_clean("CONTROL_TOKEN"))
 
     # Для уведомлений о падениях стрима (шлются напрямую через Bot API).
     bot_token: str = field(default_factory=lambda: os.getenv("TELEGRAM_BOT_TOKEN", ""))
