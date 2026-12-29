@@ -104,7 +104,10 @@ def test_build_args_tee_fanout() -> None:
         tee_urls=["rtmps://a/x:1", "rtmps://b/y:2"],
     )
     assert args[-2] == "tee"
-    assert "onfail=ignore" in args[-1]
+    # onfail=ignore запрещён: падение slave должно ронять весь tee,
+    # иначе watchdog не видит отказ и эфир остаётся мёртвым молча
+    assert "onfail" not in args[-1]
+    assert "[f=flv]" in args[-1]
     assert "rtmps://a/x:1" in args[-1] and "rtmps://b/y:2" in args[-1]
 
 

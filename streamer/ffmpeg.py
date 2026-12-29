@@ -31,8 +31,14 @@ def radiopotok_referer(source_url: str) -> str:
 
 
 def _tee_output_specs(target_urls: list[str]) -> str:
-    """Спецификация muxer tee: один encode → несколько RTMP."""
-    return "|".join(f"[f=flv:onfail=ignore]{url}" for url in target_urls)
+    """Спецификация muxer tee: один encode → несколько RTMP.
+
+    Без onfail=ignore: падение любого slave завершает весь tee —
+    watchdog увидит exit и перезапустит группу целиком. С ignore
+    отвалившийся slave оставался мёртвым молча (реальный случай:
+    «Slave muxer #1 failed ... continuing» при живом процессе).
+    """
+    return "|".join(f"[f=flv]{url}" for url in target_urls)
 
 
 def _double_bitrate(value: str) -> str:
