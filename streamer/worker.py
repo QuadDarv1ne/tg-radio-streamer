@@ -101,12 +101,39 @@ def mask_url(url: str) -> str:
 # Безвредный шум ffmpeg: попадал в last_error и захламлял /status.
 # «Thread message queue blocking» — известное предупреждение image-входа
 # (мы уже держим thread_queue_size 1024, дальше порога не растёт);
-# «frame= ... size= ... time=» — обычные строки прогресса, а не ошибки.
+# «frame= ... size= ... time=» — обычные строки прогресса, а не ошибки;
+# «deprecated pixel format» — безвредное предупреждение swscaler у
+# image-входа: оно писалось в last_error всех эфиров и заглушало
+# реальные ошибки в /status.
 _FFMPEG_NOISE_RE = re.compile(
     r"Thread message queue blocking"
     r"|^\s*frame=\s*\d+.*size=\s*\d+.*time="
     r"|^\s*size=\s*\d+\s*time="
+    r"|deprecated pixel format used"
 )
+
+
+def _trim_log_tail(path: str, keep_bytes: int) -> None:
+    """Оставить в логе только хвост keep_bytes (перед новым спавном).
+
+    В отличие от truncate_log_if_large (лимит мегабайт для диска), это
+    семантическая обрезка: ошибки прошлой сессии не должны переживать
+    рестарт — watchdog и /status смотрят на свежий хвост лога.
+    """
+    try:
+        size = os.path.getsize(path)
+        if size <= keep_bytes:
+            return
+        with open(path, "rb") as fh:
+            fh.seek(size - keep_bytes)
+            fh.readline()  # оборвать по началу строки
+            tail = fh.read()
+        tmp = path + ".tmp"
+        with open(tmp, "wb") as fh:
+            fh.write(tail)
+        os.replace(tmp, path)
+    except OSError:
+        pass  # лог — вспомогательный файл, не мешаем спавну
 
 
 class FFmpegProcess:
@@ -138,6 +165,13 @@ class FFmpegProcess:
         self._exit_code = None
         log.info("[%s] запускаю ffmpeg", self.name)
         os.makedirs(os.path.dirname(self.log_path) or ".", exist_ok=True)
+        # хвост прошлой сессии (200 КБ) оставляем для диагностики, но старые
+        # ошибки не должны переживать рестарт: watchdog детектит «continuing
+        # with N/M slaves» по свежему хвосту — не обрезав лог, получили бы
+        # ложный рестарт на строке умершей сессии, а /status показывал бы
+        # ошибку, которой больше нет
+        _trim_log_tail(self.log_path, 200 * 1024)
+        self._last_error_cache = None
         self._log_fh = open(self.log_path, "ab")
         try:
             self.proc = await asyncio.create_subprocess_exec(
@@ -1189,8 +1223,13 @@ class StreamerWorker:
         if proc is not None and not proc.stop_requested:
             proc.restarts += 1
             proc.crashed = True
-            exit_code = proc.returncode
             last_error = proc.last_error
+            if proc.is_running():
+                # «continuing» (tee потерял slave) при живом ffmpeg: release()
+                # делает wait() на процессе и висел бы вечно — watchdog-таск
+                # замолкал бы навсегда ровно в этом сценарии. Сначала стоп.
+                await proc.stop()
+            exit_code = proc.returncode
             await proc.release()
             if exit_code is None:
                 exit_code = proc.returncode

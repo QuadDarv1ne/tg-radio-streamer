@@ -87,6 +87,22 @@ def handle_callback(data: str, ctrl: SyncRemoteController | None, user_id: int |
         if t is None:
             raise ControlSyncError(f"Цель «{name}» не найдена")
         return BotReply(format_target_settings(t, str(st.get("source", ""))), _target_settings_menu(name, t))
+    if data.startswith("tpm:"):
+        # меню пресетов (кнопка «Качество видео»); tp:<имя>:<id> занято
+        # применением, где пустой id легитимен — пресет «Как в .env»
+        name = data[4:].rstrip(":")
+        if not name:
+            raise ControlSyncError("Некорректные данные кнопки пресета")
+        check_name(name)
+        st = _status_dict(ctrl)
+        t = _find_target(st, name)
+        if t is None:
+            raise ControlSyncError(f"Цель «{name}» не найдена")
+        current = str(t.get("preset", "")) or "как в .env"
+        return BotReply(
+            f"🎚 <b>Качество видео цели {name}</b>\nТекущий: {current}\n\nВыберите пресет:",
+            _preset_menu_keyboard(name, str(t.get("preset", ""))),
+        )
     if data == "tp:":
         raise ControlSyncError("Некорректные данные кнопки пресета")
     if data.startswith("tp:"):
@@ -310,11 +326,26 @@ def _find_target(st: dict, name: str) -> dict | None:
     return None
 
 
+def _preset_menu_keyboard(name: str, preset_id: str) -> dict:
+    """Кнопки меню пресетов (dict-версия для sync-пути): tp:<имя>:<id>."""
+    from streamer.presets import PRESET_ORDER, VIDEO_PRESETS
+
+    from .keyboards import _btn
+
+    rows: list[list[dict[str, str]]] = []
+    for pid in PRESET_ORDER:
+        p = VIDEO_PRESETS[pid]
+        mark = "✓ " if pid == (preset_id or "") else ""
+        rows.append([_btn(f"{p.emoji} {mark}{p.title}", f"tp:{name}:{pid}")])
+    rows.append([_btn("⬅️ К цели", f"ts:{name}"), _btn("🏠 Меню", "stat")])
+    return {"inline_keyboard": rows}
+
+
 def _target_settings_menu(name: str, t: dict) -> dict:
     """Кнопки экрана цели (dict-версия для sync-пути)."""
     from .keyboards import _btn
 
-    rows = [[_btn("🎚 Качество видео", f"tp:{name}:")]]
+    rows = [[_btn("🎚 Качество видео", f"tpm:{name}")]]
     if t.get("source"):
         rows.append([_btn("📻 Своя станция (список)", f"tsrc:{name}:0")])
         rows.append([_btn("↩️ Общий источник воркера", f"trp:{name}")])

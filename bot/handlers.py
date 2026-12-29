@@ -440,7 +440,9 @@ def _target_settings_menu(name: str, t: dict) -> InlineKeyboardMarkup:
     from aiogram.types import InlineKeyboardButton
 
     rows = [
-        [InlineKeyboardButton(text="🎚 Качество видео", callback_data=f"tp:{name}:")],
+        # tpm:<имя> — открыть меню пресетов (tp:<имя>:<id> занято применением,
+        # где пустой id легитимен — пресет «Как в .env»)
+        [InlineKeyboardButton(text="🎚 Качество видео", callback_data=f"tpm:{name}")],
     ]
     if t.get("source"):
         rows.append([InlineKeyboardButton(text="📻 Своя станция (страница 1)", callback_data=f"tsrc:{name}:0")])
@@ -457,8 +459,8 @@ def _target_settings_menu(name: str, t: dict) -> InlineKeyboardMarkup:
 
 
 async def cb_target_preset_menu(cb: CallbackQuery, controller: Controller) -> None:
-    """Меню выбора пресета (tp:<имя>: без id)."""
-    name = (cb.data or "tp:")[3:].rstrip(":")
+    """Меню выбора пресета (tpm:<имя>)."""
+    name = (cb.data or "tpm:")[4:].rstrip(":")
     check_name(name)
     st = await controller.status()
     t = _find_target(st, name)
@@ -493,7 +495,7 @@ async def cb_target_preset_apply(cb: CallbackQuery, controller: Controller) -> N
             )
         else:
             await _edit_or_answer(cb.message, format_status(st), main_keyboard())
-    from .presets import get_preset
+    from streamer.presets import get_preset
 
     await cb.answer(f"{get_preset(preset_id).emoji} Пресет {get_preset(preset_id).title}")
 
@@ -870,9 +872,11 @@ def build_dispatcher(controller: Controller) -> Dispatcher:
     router.callback_query.register(cb_stations_page, F.data.startswith("r:p:"))
     router.callback_query.register(cb_station_pick, F.data.startswith("r:s:"))
     router.callback_query.register(cb_station_favorite, F.data.startswith("r:f:"))
-    # настройки цели: точные/длинные префиксы раньше коротких
+    # настройки цели: точные/длинные префиксы раньше коротких;
+    # tpm: (меню пресетов) раньше tp: (применение пресета) — иначе
+    # "tpm:x" ловится startswith("tp:") и меню не открывается
     router.callback_query.register(cb_target_settings_open, F.data == "tst")
-    router.callback_query.register(cb_target_preset_menu, F.data == "tp:")
+    router.callback_query.register(cb_target_preset_menu, F.data.startswith("tpm:"))
     router.callback_query.register(cb_target_source_page, F.data.startswith("tsrc:"))
     router.callback_query.register(cb_target_source_apply, F.data.startswith("tr:"))
     router.callback_query.register(cb_target_source_reset, F.data.startswith("trp:"))

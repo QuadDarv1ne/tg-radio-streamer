@@ -42,6 +42,30 @@ def test_last_error_plain_error_line(tmp_path) -> None:
     assert "Failed to connect" in proc.last_error
 
 
+def test_last_error_skips_swscaler_noise(tmp_path) -> None:
+    """«deprecated pixel format» — безвредное предупреждение swscaler у image-входа:
+    на проде оно заглушало last_error всех трёх эфиров."""
+    proc = _make_proc(
+        tmp_path,
+        [
+            "[swscaler @ 0x5c1ffe61d4c0] deprecated pixel format used, make sure you did set range correctly",
+            "frame= 100 fps= 30 q=-1.0 size= 256 time=00:00:10 bitrate=800k",
+        ],
+    )
+    assert proc.last_error == ""
+
+
+def test_last_error_real_error_after_swscaler(tmp_path) -> None:
+    proc = _make_proc(
+        tmp_path,
+        [
+            "[swscaler @ 0x1] deprecated pixel format used, make sure you did set range correctly",
+            "[tee @ 0x1] Slave muxer #1 failed: Connection timed out, continuing with 1/2 slaves.",
+        ],
+    )
+    assert "Slave muxer" in proc.last_error
+
+
 def test_last_error_empty_log(tmp_path) -> None:
     proc = _make_proc(tmp_path, [])
     assert proc.last_error == ""
