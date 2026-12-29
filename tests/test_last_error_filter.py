@@ -55,6 +55,44 @@ def test_last_error_skips_swscaler_noise(tmp_path) -> None:
     assert proc.last_error == ""
 
 
+def test_last_error_skips_flv_header_noise(tmp_path) -> None:
+    """«Failed to update header» — норма FLV→RTMP (filesize/duration неизвестны
+    в незавершённом live-потоке); висело в last_error всех эфиров."""
+    proc = _make_proc(
+        tmp_path,
+        [
+            "[flv @ 0x1] Failed to update header with correct filesize.",
+            "[flv @ 0x2] Failed to update header with correct duration.",
+        ],
+    )
+    assert proc.last_error == ""
+
+
+def test_last_error_skips_hls_id3_noise(tmp_path) -> None:
+    """HLS-источники (vkplay): смена ID3-метаданных не реализована — безвредно."""
+    proc = _make_proc(
+        tmp_path,
+        [
+            "[hls @ 0x1] Changing ID3 metadata in HLS audio elementary stream is not implemented. "
+            "Update your FFmpeg version to the newest one from Git.",
+            "[swscaler @ 0x2] deprecated pixel format used",
+        ],
+    )
+    assert proc.last_error == ""
+
+
+def test_last_error_real_error_after_header_noise(tmp_path) -> None:
+    """Реальная ошибка после безвредных предупреждений всё равно показывается."""
+    proc = _make_proc(
+        tmp_path,
+        [
+            "[flv @ 0x1] Failed to update header with correct filesize.",
+            "[rtmp @ 0x2] Connection timed out",
+        ],
+    )
+    assert "Connection timed out" in proc.last_error
+
+
 def test_last_error_real_error_after_swscaler(tmp_path) -> None:
     proc = _make_proc(
         tmp_path,

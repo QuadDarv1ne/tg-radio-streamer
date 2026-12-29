@@ -110,6 +110,12 @@ _FFMPEG_NOISE_RE = re.compile(
     r"|^\s*frame=\s*\d+.*size=\s*\d+.*time="
     r"|^\s*size=\s*\d+\s*time="
     r"|deprecated pixel format used"
+    # FLV-muxer не умеет писать filesize/duration в незавершённый RTMP-поток —
+    # это норма для live; предупреждение висит в last_error всех эфиров.
+    r"|Failed to update header with correct (?:filesize|duration)"
+    # HLS-источники (vkplay и др.): смена ID3-метаданных в аудио-потоке не
+    # поддерживается декодером — безвредно, звук идёт мимо метаданных.
+    r"|Changing ID3 metadata.*not implemented"
 )
 
 
