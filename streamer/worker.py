@@ -98,6 +98,17 @@ def mask_url(url: str) -> str:
     return re.sub(r"/[^/]+$", "/***", url)  # ключ — последний сегмент пути
 
 
+# Безвредный шум ffmpeg: попадал в last_error и захламлял /status.
+# «Thread message queue blocking» — известное предупреждение image-входа
+# (мы уже держим thread_queue_size 1024, дальше порога не растёт);
+# «frame= ... size= ... time=» — обычные строки прогресса, а не ошибки.
+_FFMPEG_NOISE_RE = re.compile(
+    r"Thread message queue blocking"
+    r"|^\s*frame=\s*\d+.*size=\s*\d+.*time="
+    r"|^\s*size=\s*\d+\s*time="
+)
+
+
 class FFmpegProcess:
     """Один запущенный ffmpeg: один источник -> одна RTMP-цель.
 
@@ -147,10 +158,14 @@ class FFmpegProcess:
 
     @property
     def last_error(self) -> str:
-        """Последняя строка лога ffmpeg (для показа в /status).
+        """Последняя содержательная строка лога ffmpeg (для показа в /status).
 
         mtime-кэш: повторное чтение только если файл изменился —
         status()/watchdog дергают это свойство каждые несколько секунд.
+        Шум вроде «Thread message queue blocking» пропускается: это
+        известное безвредное предупреждение image-входа (мы сами держим
+        thread_queue_size 1024), но оно писалось в last_error каждую
+        секунду и захламляло /status.
         """
         try:
             mtime = os.path.getmtime(self.log_path)
@@ -165,7 +180,15 @@ class FFmpegProcess:
                 size = fh.tell()
                 fh.seek(max(0, size - 4000))
                 lines = fh.read().decode("utf-8", errors="replace").strip().splitlines()
-                value = lines[-1][-300:] if lines else ""
+            value = ""
+            for line in reversed(lines):
+                text = line.strip()
+                if not text:
+                    continue
+                if _FFMPEG_NOISE_RE.search(text):
+                    continue
+                value = text[-300:]
+                break
         except OSError:
             return ""
         self._last_error_cache = (mtime, value)
