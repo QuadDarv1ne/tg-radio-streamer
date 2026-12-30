@@ -33,6 +33,13 @@ from .fs_util import file_mtime
 from .log_util import prune_logs_by_age, tail_lines, truncate_log_if_large
 from .metrics import render_prometheus
 from .notify import Notifier
+from .playlists import (
+    build_concat_file,
+    list_playlists,
+    load_playlist,
+    parse_playlist_source,
+    playlist_cover,
+)
 from .proc_util import kill_process_tree, kill_process_tree_async, popen_flags
 from .resources import collect_resources
 from .station_art import probe_image_size_cached, resolve_video_cover
@@ -355,6 +362,11 @@ class StreamerWorker:
         now = time.monotonic()
         if cached is not None and now - cached[0] < ttl and not source:
             return cached[1]
+        # обложка плейлиста: cover.jpg из папки плейлиста приоритетнее
+        # station-арта (у плейлиста нет станции); если cover нет — VIDEO_IMAGE
+        value_playlist = self._playlist_cover_image() if (source or self.source) == self.source or not source else ""
+        if parse_playlist_source(src) and value_playlist:
+            return "image", value_playlist, None
         value = resolve_video_cover(
             src,
             self.cfg.data_dir,
@@ -364,6 +376,26 @@ class StreamerWorker:
         if not source:
             self._cover_cache = (now, value)
         return value
+
+    def _playlist_source_for_ffmpeg(self, url: str) -> str:
+        """playlist:<id> → filelist:<путь к concat-файлу> (или url, если не плейлист)."""
+        pid = parse_playlist_source(url)
+        if not pid:
+            return url
+        pl = load_playlist(self.cfg.data_dir, pid)
+        if not pl:
+            log.warning("Плейлист %s исчез — оставляю источник как есть", pid)
+            return url
+        try:
+            return "filelist:" + build_concat_file(pl, self.cfg.data_dir)
+        except ValueError as exc:
+            log.error("Concat для плейлиста %s не собран: %s", pid, exc)
+            return url
+
+    def _playlist_cover_image(self) -> str:
+        """Для источника-плейлиста: cover.jpg из папки плейлиста (или "")."""
+        pid = parse_playlist_source(self.source)
+        return playlist_cover(self.cfg.data_dir, pid) if pid else ""
 
     def _resources(self, *, ttl: float = 5.0) -> dict[str, Any]:
         """Ресурсы хоста (CPU/RAM/диск/GPU) с TTL-кэшем: /status и /health
@@ -380,6 +412,9 @@ class StreamerWorker:
         return [t for t in self.store.all() if t.enabled]
 
     def _ensure_source_available(self) -> None:
+        # плейлист — локальные файлы, сеть не нужна; достаточно что он существует
+        if parse_playlist_source(self.source):
+            return
         ok, detail = probe_radio_url(self.source)
         if ok:
             return
@@ -397,6 +432,16 @@ class StreamerWorker:
 
     async def _ensure_source_available_async(self) -> None:
         """probe_radio_url блокирует до 36 с (3 попытки × timeout) — не в event loop."""
+        # плейлист — локальные файлы: probe радио не нужен, проверяем существование
+        pid = parse_playlist_source(self.source)
+        if pid:
+            if load_playlist(self.cfg.data_dir, pid):
+                return
+            log.warning("Плейлист %s не найден — переключаюсь на радио по умолчанию", pid)
+            self.source = (self.cfg.radio_url or "").strip() or default_station().url
+            self._save_source(self.source)
+            self._save_source_station(default_station().id)
+            return
         ok, detail = await asyncio.to_thread(probe_radio_url, self.source)
         if ok:
             return
@@ -506,6 +551,9 @@ class StreamerWorker:
             if wh:
                 vw, vh = (int(x) for x in self.cfg.video_size.lower().split("x", 1))
                 prescaled = wh == (vw, vh)
+        # плейлист как источник: собираем concat-файл (вне event loop — диск)
+        if parse_playlist_source(source):
+            source = await asyncio.to_thread(self._playlist_source_for_ffmpeg, source)
         from .presets import preset_params
 
         size, fps, bitrate = preset_params(
@@ -755,6 +803,9 @@ class StreamerWorker:
     async def _failover_tick(self) -> None:
         primary = self._failover_primary or self.source
         if not primary:
+            return
+        # плейлист как источник: failover не нужен — сеть не участвует
+        if parse_playlist_source(primary):
             return
         ok, detail = await asyncio.to_thread(probe_radio_url, primary, timeout=self.cfg.failover_probe_timeout)
         if self._failover_url:
@@ -1121,29 +1172,43 @@ class StreamerWorker:
         return self.status()
 
     async def set_source(self, url: str) -> dict[str, Any]:
-        if not HTTP_RE.match(url):
-            raise ValueError("Источник должен быть http(s):// ссылкой")
-        if is_retunefm_station_page(url):
-            # сеть вне event loop: 15-секундный urllib иначе замораживает
-            # watchdog и control API на всё время проверки
-            stream, name = await asyncio.to_thread(resolve_retunefm_page, url)
-            log.info("Retune FM → %s (%s)", name or "?", stream)
-            url = stream
-        ok, detail = await asyncio.to_thread(probe_radio_url, url)
-        if not ok:
-            raise ValueError(
-                f"Поток недоступен ({detail}). Выберите станцию из каталога 📻 (Radio Paradise, SomaFM, Европа Плюс…)."
-            )
-        self.source = url
-        self._save_source(url)
+        playlist_id = parse_playlist_source(url)
+        if playlist_id:
+            pl = load_playlist(self.cfg.data_dir, playlist_id)
+            if not pl:
+                raise ValueError(f"Плейлист «{playlist_id}» не найден или пуст")
+            source_value = url
+        else:
+            if not HTTP_RE.match(url):
+                raise ValueError("Источник должен быть http(s):// ссылкой, playlist:<id> или пустой строкой")
+            if is_retunefm_station_page(url):
+                # сеть вне event loop: 15-секундный urllib иначе замораживает
+                # watchdog и control API на всё время проверки
+                stream, name = await asyncio.to_thread(resolve_retunefm_page, url)
+                log.info("Retune FM → %s (%s)", name or "?", stream)
+                url = stream
+            ok, detail = await asyncio.to_thread(probe_radio_url, url)
+            if not ok:
+                raise ValueError(
+                    f"Поток недоступен ({detail}). Выберите станцию из каталога 📻 "
+                    "(Radio Paradise, SomaFM, Европа Плюс…)."
+                )
+            source_value = url
+        self.source = source_value
+        self._save_source(source_value)
         picked = station_for_source(url)
         self._save_source_station(picked.id if picked else "")
         self._cover_cache = None  # новая станция — новая обложка без TTL-задержки
         # ручной выбор перекрывает failover: это новый primary, резерв не нужен
-        self._failover_primary = url
+        self._failover_primary = source_value
         self._failover_url = ""
         self._failover_ok_streak = 0
-        record(self.events, "source_change", mask_url(url), name="worker")
+        record(
+            self.events,
+            "source_change",
+            f"плейлист {playlist_id}" if playlist_id else mask_url(url),
+            name="worker",
+        )
         await self._sync_enabled_streams(force=True)
         self._sync_data_mtimes()
         return self.status()
@@ -1258,10 +1323,15 @@ class StreamerWorker:
                 }
             )
         eff_mode, _, cover_id = self._resolved_cover()
+        playlist_id = parse_playlist_source(self.source)
         return {
             "ok": True,
             "version": __version__,
             "source": self.source,
+            "source_kind": "playlist" if playlist_id else "radio",
+            "playlist_title": (load_playlist(self.cfg.data_dir, playlist_id) or {}).get("title", "")
+            if playlist_id
+            else "",
             "video_mode": eff_mode,
             "cover_station": cover_id,
             "video_encoder": self.video_encoder,
@@ -1543,6 +1613,11 @@ class StreamerWorker:
         @app.post("/stations/probe")
         async def stations_probe() -> dict:
             return await self._safe(self.probe_stations_catalog)
+
+        @app.get("/playlists")
+        async def playlists_list() -> dict:
+            pls = list_playlists(self.cfg.data_dir)
+            return {"ok": True, "playlists": pls, "current": self.source}
 
         @app.get("/favorites")
         async def favorites_list() -> dict:

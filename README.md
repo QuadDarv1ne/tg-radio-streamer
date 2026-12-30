@@ -138,7 +138,7 @@ powershell -ExecutionPolicy Bypass -File scripts\start_laptop.ps1
 | `/add имя rtmps://…` | добавить цель или **сменить ей ключ** — живой стрим перезапустится |
 | `/remove имя` | удалить цель |
 | `/radio` | каталог станций с кнопками (или «📻 Радиостанции» на клавиатуре) |
-| `/source …` | сменить радио по id (`rp_main`, `evropa_plus`, …) или прямой URL. Сохраняется в `data/source.txt` |
+| `/source …` | сменить радио по id (`rp_main`, `evropa_plus`, …), прямой URL или плейлист: `playlist:piano`. Сохраняется в `data/source.txt` |
 | `/logs имя [N]` | последние N строк лога ffmpeg цели (по умолчанию 20, максимум 50) — удобно при диагностике RTMP |
 | `/summary` | краткая сводка: сколько целей в эфире, сумма рестартов, uptime (Prometheus — `GET /metrics` на воркере) |
 | `/events [N]` | журнал событий: падения и восстановления эфиров, ротации ключей, смены станций (до 200 последних) |
@@ -166,6 +166,18 @@ python scripts/probe_stations.py   # или: make probe-stations
 Windows (Планировщик заданий): дублировать не обязательно, если воркер всегда включён; иначе ежедневно `python scripts/probe_stations.py`.
 
 **Обложки на видео:** `python scripts/fetch_station_art.py` (файлы в `data/art/`, Full HD 1920×1080). Логотип вписывается в кадр без кропа. При смене станции воркер подставляет картинку в эфир. Чтобы обложка ушла в эфир без уменьшения: `VIDEO_SIZE=1920x1080`, `VIDEO_BITRATE=2500k` в `.env`.
+
+**Музыкальные плейлисты 🎵:** свои треки вместо радио — папка `data/playlists/<id>/` (или встроенные в `assets/playlists/`) с mp3 и `playlist.json`:
+
+```json
+{"id": "piano", "title": "Фортепиано", "tracks": ["01. Mozart - Turkish March (New Age Piano).mp3", "..."]}
+```
+
+- выбор: «🎵 Плейлисты» в меню бота, `/source playlist:piano` или `PUT /source` с `playlist:piano`;
+- треки крутятся по кругу (`-stream_loop -1`), сеть не нужна — плейлист не может «отвалиться», failover на радио не срабатывает;
+- встроенный плейлист `piano` (4 фортепианных трека) уже в репозитории: `assets/playlists/piano/`;
+- обложка плейлиста: положите `cover.jpg` рядом с треками;
+- источник переживает рестарты воркера (хранится в `data/source.txt`).
 
 ## Цели стрима
 
@@ -403,8 +415,10 @@ tg-radio-streamer/
 │   ├── targets.py            # targets.json (цели, переживает перезапуски)
 │   ├── events.py             # журнал событий (data/events.json: падения, ротации, смены)
 │   ├── ffmpeg.py             # сборка аргументов ffmpeg
+│   ├── playlists.py          # музыкальные плейлисты (playlist:<id>, concat + -stream_loop)
 │   ├── notify.py             # уведомления админам через Bot API
 │   └── worker.py             # процессы + watchdog + control API (python -m streamer.worker)
+├── assets/playlists/piano/   # встроенный плейлист (4 фортепианных трека)
 ├── tests/                    # тесты (pytest): ffmpeg-аргументы, watchdog, бот
 ├── scripts/set_webhook.py    # установка вебхука + меню команд
 ├── scripts/check_worker.py   # health/status воркера (мониторинг)

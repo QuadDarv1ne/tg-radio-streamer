@@ -26,9 +26,9 @@ def main_keyboard() -> dict[str, Any]:
             [_btn("▶️ Запустить всё", "st:all"), _btn("⏹️ Остановить всё", "sp:all")],
             [_btn("📊 Статус", "stat"), _btn("📡 Цели", "tg")],
             [_btn("📈 Сводка", "sum"), _btn("⚙️ Настройки", "tst")],
-            [_btn("📻 Радиостанции", "rad"), _btn("🔀 Раздельные эфиры", "pl")],
-            [_btn("🗂 События", "ev"), _btn("🔑 Доступ", "acc")],
-            [_btn("🔄 С диска", "rld")],
+            [_btn("📻 Радиостанции", "rad"), _btn("🎵 Плейлисты", "p:l")],
+            [_btn("🔀 Раздельные эфиры", "pl"), _btn("🗂 События", "ev")],
+            [_btn("🔑 Доступ", "acc"), _btn("🔄 С диска", "rld")],
         ]
     }
 
@@ -71,6 +71,27 @@ def stations_keyboard(
         nav.append(_btn("▶️", f"r:p:{page + 1}"))
     nav.append(_btn("★ Избранные", "r:fv"))
     rows.append(nav)
+    rows.append([_btn("🏠 Меню", "stat")])
+    return {"inline_keyboard": rows}
+
+
+def playlists_keyboard(
+    playlists: list[dict[str, Any]],
+    current_source: str = "",
+) -> dict[str, Any]:
+    """Список музыкальных плейлистов; p:s:<id> — включить в эфир.
+
+    Колбэки p:l / p:s:<id> — отдельный неймспейс (у платформ уже заняты pl:/pls:).
+    """
+    rows: list[list[dict[str, str]]] = []
+    for pl in playlists:
+        pid = str(pl.get("id", ""))
+        title = str(pl.get("title") or pid)
+        count = len(pl.get("tracks", []))
+        mark = "✓ " if current_source == f"playlist:{pid}" else ""
+        rows.append([_btn(f"{mark}🎵 {title} · {count}", f"p:s:{pid}")])
+    if not rows:
+        rows.append([_btn("(плейлистов нет)", "p:l")])
     rows.append([_btn("🏠 Меню", "stat")])
     return {"inline_keyboard": rows}
 

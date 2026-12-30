@@ -9,6 +9,7 @@ from .favorites_kb import favorites_empty_keyboard, favorites_keyboard
 from .keyboards import (
     main_keyboard,
     platform_source_keyboard,
+    playlists_keyboard,
     split_streams_keyboard,
     stations_keyboard,
     target_settings_keyboard,
@@ -283,6 +284,40 @@ def handle_callback(data: str, ctrl: SyncRemoteController | None, user_id: int |
         return BotReply(
             format_source_picked(station_id, status),
             stations_keyboard(current_source=picked.url, health=health or None, favorites=favs),
+        )
+    if data == "p:l":
+        # плейлисты: sync-контроллер умеет GET /playlists (playlists())
+        pls: list[dict] = []
+        if ctrl is not None:
+            try:
+                pls = ctrl.playlists()
+            except ControlSyncError:
+                pls = []
+        st = _status_dict(ctrl)
+        if pls:
+            text = "🎵 <b>Музыкальные плейлисты</b>\nНажмите плейлист — эфир переключится на него (треки по кругу)."
+        else:
+            text = (
+                "🎵 <b>Плейлистов пока нет</b>\n\n"
+                "Положите mp3 и playlist.json в папку data/playlists/&lt;id&gt;/ на сервере — "
+                "плейлист появится здесь."
+            )
+        return BotReply(text, playlists_keyboard(pls, str(st.get("source", ""))))
+    if data.startswith("p:s:"):
+        pid = data[4:]
+        if ctrl is None:
+            raise ControlSyncError("Воркер недоступен")
+        pls = ctrl.playlists()
+        picked_playlist: dict | None = next((p for p in pls if p.get("id") == pid), None)
+        if not picked_playlist:
+            raise ControlSyncError(f"Плейлист «{pid}» не найден")
+        c = require_controller(ctrl)
+        status = c.set_source(f"playlist:{pid}")
+        title = picked_playlist.get("title") or pid
+        count = len(picked_playlist.get("tracks", []))
+        return BotReply(
+            f"🎵 <b>Плейлист «{title}» в эфире</b> · {count} тр.\n\n{format_status(status)}",
+            playlists_keyboard(pls, str(status.get("source", ""))),
         )
     if data == "st:all":
         c = require_controller(ctrl)

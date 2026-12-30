@@ -305,20 +305,27 @@ def build_args(
     args = ["-hide_banner", "-loglevel", "warning"]
     if ffmpeg_threads > 0:
         args += ["-threads", str(ffmpeg_threads)]
-    args += ["-fflags", "+genpts", "-re"]
-    if source_url.startswith(("http://", "https://")):
-        args += ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"]
-        # Браузерный UA: некоторые хостинги (restream.one и др.) отдают 403 без него.
-        args += [
-            "-user_agent",
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-            "(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
-        ]
-        # restream.one пускает только с hotlink-Referer агрегатора, откуда поток брали.
-        origin = radiopotok_referer(source_url)
-        if origin:
-            args += ["-headers", f"Referer: {origin}\r\n"]
-    args += ["-thread_queue_size", "1024", "-i", source_url]
+    if source_url.startswith("filelist:"):
+        # плейлист: concat-файл с абсолютными путями mp3.
+        # -stream_loop -1 — бесконечный цикл; -re не нужен (файлы читаются
+        # быстрее реального времени, ffmpeg сам держит темп через -re на выходе);
+        # reconnect-флаги не нужны — сеть не участвует.
+        args += ["-stream_loop", "-1", "-f", "concat", "-safe", "0", "-i", source_url[len("filelist:") :]]
+    else:
+        args += ["-fflags", "+genpts", "-re"]
+        if source_url.startswith(("http://", "https://")):
+            args += ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"]
+            # Браузерный UA: некоторые хостинги (restream.one и др.) отдают 403 без него.
+            args += [
+                "-user_agent",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                "(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+            ]
+            # restream.one пускает только с hotlink-Referer агрегатора, откуда поток брали.
+            origin = radiopotok_referer(source_url)
+            if origin:
+                args += ["-headers", f"Referer: {origin}\r\n"]
+        args += ["-thread_queue_size", "1024", "-i", source_url]
 
     if video_mode == "black":
         args += ["-f", "lavfi", "-i", f"color=c=black:s={video_size}:r={video_fps}"]

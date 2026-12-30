@@ -132,3 +132,8 @@ class SyncRemoteController:
 
     def toggle_favorite(self, station_id: str) -> dict[str, Any]:
         return self._request("POST", "/favorites/toggle", {"id": station_id})
+
+    def playlists(self) -> list[dict[str, Any]]:
+        data = self._request("GET", "/playlists")
+        items = data.get("playlists", [])
+        return [row for row in items if isinstance(row, dict)] if isinstance(items, list) else []

@@ -21,3 +21,4 @@ node_modules/
 *.log
 .tilda_tmp/
 nul
+assets/playlists/**/.concat.m3u

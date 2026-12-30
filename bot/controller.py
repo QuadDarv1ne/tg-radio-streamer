@@ -85,6 +85,10 @@ class Controller(ABC):
     async def toggle_favorite(self, station_id: str) -> dict[str, Any]: ...
 
     @abstractmethod
+    async def playlists(self) -> list[dict[str, Any]]:
+        """Доступные музыкальные плейлисты [{id, title, tracks}]."""
+
+    @abstractmethod
     async def metrics_text(self) -> str:
         """Тело /metrics воркера в формате Prometheus (text exposition)."""
 
@@ -154,6 +158,11 @@ class LocalController(Controller):
 
     async def toggle_favorite(self, station_id: str) -> dict[str, Any]:
         return self._worker.toggle_favorite(station_id)
+
+    async def playlists(self) -> list[dict[str, Any]]:
+        from streamer.playlists import list_playlists
+
+        return list_playlists(self._worker.cfg.data_dir)
 
     async def metrics_text(self) -> str:
         from streamer.metrics import render_prometheus
@@ -267,6 +276,11 @@ class RemoteController(Controller):
     async def toggle_favorite(self, station_id: str) -> dict[str, Any]:
         return await self._request("POST", "/favorites/toggle", {"id": station_id})
 
+    async def playlists(self) -> list[dict[str, Any]]:
+        data = await self._request("GET", "/playlists")
+        items = data.get("playlists", [])
+        return [row for row in items if isinstance(row, dict)] if isinstance(items, list) else []
+
     async def metrics_text(self) -> str:
         """GET /metrics — текст Prometheus, а не JSON, поэтому отдельный запрос."""
         url = self._base + "/metrics"
@@ -341,6 +355,9 @@ class OfflineController(Controller):
 
     async def toggle_favorite(self, station_id: str) -> dict[str, Any]:
         raise ControllerError(self.MESSAGE)
+
+    async def playlists(self) -> list[dict[str, Any]]:
+        return []
 
     async def metrics_text(self) -> str:
         raise ControllerError(self.MESSAGE)

@@ -26,6 +26,7 @@ from .favorites_kb import favorites_empty_keyboard as favorites_empty_keyboard_d
 from .favorites_kb import favorites_keyboard as favorites_keyboard_dict
 from .keyboards import main_keyboard as main_keyboard_dict
 from .keyboards import platform_source_keyboard as platform_source_keyboard_dict
+from .keyboards import playlists_keyboard as playlists_keyboard_dict
 from .keyboards import split_streams_keyboard as split_streams_keyboard_dict
 from .keyboards import stations_keyboard as stations_keyboard_dict
 from .keyboards import target_preset_keyboard as target_preset_keyboard_dict
@@ -120,6 +121,10 @@ def favorites_keyboard(ids: list[str]) -> InlineKeyboardMarkup:
 
 def favorites_empty_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup.model_validate(favorites_empty_keyboard_dict())
+
+
+def playlists_keyboard(pls: list[dict], current_source: str = "") -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup.model_validate(playlists_keyboard_dict(pls, current_source))
 
 
 def split_streams_keyboard(st: dict) -> InlineKeyboardMarkup:
@@ -800,6 +805,50 @@ async def cb_station_pick(cb: CallbackQuery, controller: Controller) -> None:
     await cb.answer(f"📻 {picked.title[:40]}")
 
 
+async def _playlists_safe(controller: Controller) -> list[dict]:
+    try:
+        return await controller.playlists()
+    except ControllerError:
+        return []
+
+
+async def cb_playlists_open(cb: CallbackQuery, controller: Controller) -> None:
+    pls = await _playlists_safe(controller)
+    st = await controller.status()
+    msg = cb.message
+    if msg is not None and isinstance(msg, Message):
+        if pls:
+            text = "🎵 <b>Музыкальные плейлисты</b>\nНажмите плейлист — эфир переключится на него (треки по кругу)."
+        else:
+            text = (
+                "🎵 <b>Плейлистов пока нет</b>\n\n"
+                "Положите mp3 и playlist.json в папку data/playlists/&lt;id&gt;/ на сервере — "
+                "плейлист появится здесь."
+            )
+        await _edit_or_answer(msg, text, playlists_keyboard(pls, str(st.get("source", ""))))
+    await cb.answer()
+
+
+async def cb_playlist_pick(cb: CallbackQuery, controller: Controller) -> None:
+    pid = (cb.data or "")[4:]
+    pls = await _playlists_safe(controller)
+    picked = next((p for p in pls if p.get("id") == pid), None)
+    if not picked:
+        await cb.answer("Плейлист не найден", show_alert=True)
+        return
+    status = await controller.set_source(f"playlist:{pid}")
+    msg = cb.message
+    if msg is not None and isinstance(msg, Message):
+        title = picked.get("title") or pid
+        count = len(picked.get("tracks", []))
+        await _edit_or_answer(
+            msg,
+            f"🎵 <b>Плейлист «{title}» в эфире</b> · {count} тр.\n\n{format_status(status)}",
+            playlists_keyboard(pls, str(status.get("source", ""))),
+        )
+    await cb.answer(f"🎵 {str(picked.get('title') or pid)[:40]}")
+
+
 # ---------- ошибки ----------
 
 
@@ -872,6 +921,8 @@ def build_dispatcher(controller: Controller) -> Dispatcher:
     router.callback_query.register(cb_stations_page, F.data.startswith("r:p:"))
     router.callback_query.register(cb_station_pick, F.data.startswith("r:s:"))
     router.callback_query.register(cb_station_favorite, F.data.startswith("r:f:"))
+    router.callback_query.register(cb_playlists_open, F.data == "p:l")
+    router.callback_query.register(cb_playlist_pick, F.data.startswith("p:s:"))
     # настройки цели: точные/длинные префиксы раньше коротких;
     # tpm: (меню пресетов) раньше tp: (применение пресета) — иначе
     # "tpm:x" ловится startswith("tp:") и меню не открывается

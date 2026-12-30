@@ -82,6 +82,9 @@ class FakeController(Controller):
     async def favorites(self) -> list[str]:
         return list(self._favorites)
 
+    async def playlists(self) -> list[dict[str, Any]]:
+        return []
+
     async def toggle_favorite(self, station_id: str) -> list[str]:
         self.calls.append(("toggle_favorite", (station_id,)))
         if station_id in self._favorites:
