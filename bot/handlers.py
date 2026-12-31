@@ -18,12 +18,14 @@ from aiogram.types import (
 )
 from streamer.version import __version__
 
+from .audio_settings import format_audio_settings, format_audio_settings_after
 from .catalog_health import effective_catalog_for_controller, fetch_station_health
 from .config import split_ids
 from .controller import Controller, ControllerError
 from .events_format import format_events
 from .favorites_kb import favorites_empty_keyboard as favorites_empty_keyboard_dict
 from .favorites_kb import favorites_keyboard as favorites_keyboard_dict
+from .keyboards import audio_settings_keyboard as audio_settings_keyboard_dict
 from .keyboards import main_keyboard as main_keyboard_dict
 from .keyboards import platform_source_keyboard as platform_source_keyboard_dict
 from .keyboards import playlists_keyboard as playlists_keyboard_dict
@@ -125,6 +127,10 @@ def favorites_empty_keyboard() -> InlineKeyboardMarkup:
 
 def playlists_keyboard(pls: list[dict], current_source: str = "") -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup.model_validate(playlists_keyboard_dict(pls, current_source))
+
+
+def audio_settings_keyboard(settings: dict) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup.model_validate(audio_settings_keyboard_dict(settings))
 
 
 def split_streams_keyboard(st: dict) -> InlineKeyboardMarkup:
@@ -849,6 +855,50 @@ async def cb_playlist_pick(cb: CallbackQuery, controller: Controller) -> None:
     await cb.answer(f"🎵 {str(picked.get('title') or pid)[:40]}")
 
 
+# ---------- качество эфира (runtime-настройки воркера) ----------
+
+
+async def cb_audio_settings_open(cb: CallbackQuery, controller: Controller) -> None:
+    try:
+        settings = await controller.get_settings()
+    except ControllerError:
+        settings = {}
+    msg = cb.message
+    if msg is not None and isinstance(msg, Message):
+        await _edit_or_answer(msg, format_audio_settings(settings), audio_settings_keyboard(settings))
+    await cb.answer()
+
+
+async def cb_audio_settings_change(cb: CallbackQuery, controller: Controller) -> None:
+    data = cb.data or ""
+    if data == "cfg:ln":
+        # переключить нормализацию громкости: читаем текущее значение
+        settings = await controller.get_settings()
+        turn_on = not bool(settings.get("audio_loudnorm", True))
+        status = await controller.update_settings(audio_loudnorm=turn_on)
+        flabel = "вкл 🔊" if turn_on else "выкл 🔇"
+    elif data.startswith("cfg:b:"):
+        bitrate = f"{data[6:]}k"
+        status = await controller.update_settings(audio_aac_bitrate=bitrate)
+        flabel = f"битрейт {bitrate}"
+    elif data == "cfg:apply":
+        await controller.update_settings(apply_to_streams=True)
+        await cb.answer("🔄 Эфиры перезапускаются с новыми настройками…", show_alert=False)
+        return
+    else:  # pragma: no cover — роутер пускает только cfg:*
+        await cb.answer("Неизвестная кнопка", show_alert=True)
+        return
+    msg = cb.message
+    if msg is not None and isinstance(msg, Message):
+        settings_now = await controller.get_settings()
+        await _edit_or_answer(
+            msg,
+            format_audio_settings_after(settings_now, status, restarted=False),
+            audio_settings_keyboard(settings_now),
+        )
+    await cb.answer(f"✅ {flabel}")
+
+
 # ---------- ошибки ----------
 
 
@@ -923,6 +973,9 @@ def build_dispatcher(controller: Controller) -> Dispatcher:
     router.callback_query.register(cb_station_favorite, F.data.startswith("r:f:"))
     router.callback_query.register(cb_playlists_open, F.data == "p:l")
     router.callback_query.register(cb_playlist_pick, F.data.startswith("p:s:"))
+    # качество эфира: cfg: — runtime-настройки звука воркера
+    router.callback_query.register(cb_audio_settings_open, F.data == "cfg:")
+    router.callback_query.register(cb_audio_settings_change, F.data.startswith("cfg:"))
     # настройки цели: точные/длинные префиксы раньше коротких;
     # tpm: (меню пресетов) раньше tp: (применение пресета) — иначе
     # "tpm:x" ловится startswith("tp:") и меню не открывается

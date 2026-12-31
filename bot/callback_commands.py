@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from .audio_settings import format_audio_settings, format_audio_settings_after
 from .catalog_health import sync_station_health
 from .control_sync import ControlSyncError, SyncRemoteController
 from .events_format import format_events
 from .favorites_kb import favorites_empty_keyboard, favorites_keyboard
 from .keyboards import (
+    audio_settings_keyboard,
     main_keyboard,
     platform_source_keyboard,
     playlists_keyboard,
@@ -318,6 +320,33 @@ def handle_callback(data: str, ctrl: SyncRemoteController | None, user_id: int |
         return BotReply(
             f"🎵 <b>Плейлист «{title}» в эфире</b> · {count} тр.\n\n{format_status(status)}",
             playlists_keyboard(pls, str(status.get("source", ""))),
+        )
+    if data == "cfg:":
+        # качество эфира: runtime-настройки звука воркера
+        settings: dict = {}
+        if ctrl is not None:
+            try:
+                settings = ctrl.get_settings()
+            except ControlSyncError:
+                settings = {}
+        return BotReply(format_audio_settings(settings), audio_settings_keyboard(settings))
+    if data == "cfg:ln" or data.startswith("cfg:b:") or data == "cfg:apply":
+        if ctrl is None:
+            raise ControlSyncError("Воркер недоступен")
+        c = require_controller(ctrl)
+        if data == "cfg:ln":
+            turn_on = not bool(c.get_settings().get("audio_loudnorm", True))
+            status = c.update_settings(audio_loudnorm=turn_on)
+        elif data == "cfg:apply":
+            c.update_settings(apply_to_streams=True)
+            return BotReply("🔄 Эфиры перезапускаются с новыми настройками…", audio_settings_keyboard(c.get_settings()))
+        else:
+            bitrate = f"{data[6:]}k"
+            status = c.update_settings(audio_aac_bitrate=bitrate)
+        settings_now = c.get_settings()
+        return BotReply(
+            format_audio_settings_after(settings_now, status, restarted=False),
+            audio_settings_keyboard(settings_now),
         )
     if data == "st:all":
         c = require_controller(ctrl)

@@ -133,6 +133,25 @@ class SyncRemoteController:
     def toggle_favorite(self, station_id: str) -> dict[str, Any]:
         return self._request("POST", "/favorites/toggle", {"id": station_id})
 
+    def get_settings(self) -> dict[str, Any]:
+        data = self._request("GET", "/settings")
+        st = data.get("settings", {})
+        return st if isinstance(st, dict) else {}
+
+    def update_settings(
+        self,
+        *,
+        audio_aac_bitrate: str | None = None,
+        audio_loudnorm: bool | None = None,
+        apply_to_streams: bool = False,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {"apply_to_streams": apply_to_streams}
+        if audio_aac_bitrate is not None:
+            body["audio_aac_bitrate"] = audio_aac_bitrate
+        if audio_loudnorm is not None:
+            body["audio_loudnorm"] = audio_loudnorm
+        return self._request("PUT", "/settings", body)
+
     def playlists(self) -> list[dict[str, Any]]:
         data = self._request("GET", "/playlists")
         items = data.get("playlists", [])

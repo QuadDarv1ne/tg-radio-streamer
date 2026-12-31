@@ -85,6 +85,20 @@ class FakeController(Controller):
     async def playlists(self) -> list[dict[str, Any]]:
         return []
 
+    async def get_settings(self) -> dict[str, Any]:
+        self.calls.append(("get_settings", ()))
+        return {"audio_aac_bitrate": "192k", "audio_loudnorm": True}
+
+    async def update_settings(
+        self,
+        *,
+        audio_aac_bitrate: str | None = None,
+        audio_loudnorm: bool | None = None,
+        apply_to_streams: bool = False,
+    ) -> dict[str, Any]:
+        self.calls.append(("update_settings", (audio_aac_bitrate, audio_loudnorm, apply_to_streams)))
+        return {"ok": True, "source": "https://example.test/stream", "targets": []}
+
     async def toggle_favorite(self, station_id: str) -> list[str]:
         self.calls.append(("toggle_favorite", (station_id,)))
         if station_id in self._favorites:
@@ -232,3 +246,120 @@ def test_worker_error_becomes_502(monkeypatch, ctrl: FakeController) -> None:
     resp = c.get("/api/status", headers=auth())
     assert resp.status_code == 502
     assert "воркер" in resp.json()["detail"]
+
+
+# ---------- новые маршруты: плейлисты, настройки, now_playing ----------
+
+
+class PlaylistCtrl(FakeController):
+    """Контроллер с плейлистами и статусом playlist-источника."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._pls = [
+            {"id": "piano", "title": "Спокойное фортепиано", "tracks": ["a.mp3", "b.mp3", "c.mp3", "d.mp3"]},
+            {"id": "ambient", "title": "Эмбиент", "tracks": ["x.mp3"]},
+        ]
+        self.source_now = "playlist:piano"  # стартовое состояние — играет плейлист
+
+    async def playlists(self) -> list[dict[str, Any]]:
+        return [dict(p) for p in self._pls]
+
+    async def set_source(self, url: str) -> dict[str, Any]:
+        self.calls.append(("set_source", (url,)))
+        self.source_now = url
+        return {
+            "ok": True,
+            "source": url,
+            "source_kind": "playlist",
+            "playlist_title": "Спокойное фортепиано",
+            "targets": [],
+        }
+
+    async def status(self) -> dict[str, Any]:
+        st = await super().status()
+        st["source"] = self.source_now
+        st["source_kind"] = "playlist" if self.source_now.startswith("playlist:") else "radio"
+        if st["source_kind"] == "playlist":
+            st["playlist_title"] = "Спокойное фортепиано"
+        return st
+
+
+def test_status_now_playing_station(client: TestClient) -> None:
+    resp = client.get("/api/status", headers=auth())
+    assert resp.status_code == 200
+    np = resp.json()["now_playing"]
+    assert np["kind"] == "radio"
+    assert np["title"]  # для известного источника — название станции
+
+
+def test_status_now_playing_playlist(monkeypatch) -> None:
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:ABC")
+    monkeypatch.setenv("CONTROL_URL", "http://worker.test")
+    monkeypatch.setenv("CONTROL_TOKEN", TOKEN)
+    import bot.webhook_app as wh
+
+    monkeypatch.setattr(wh, "make_controller", lambda cfg: PlaylistCtrl())
+    c = TestClient(create_webhook_app(BotConfig()))
+    resp = c.get("/api/status", headers=auth())
+    np = resp.json()["now_playing"]
+    assert np["kind"] == "playlist"
+    assert np["title"] == "Спокойное фортепиано"
+
+
+def test_playlists_endpoint_lists_and_marks_current(monkeypatch) -> None:
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:ABC")
+    monkeypatch.setenv("CONTROL_URL", "http://worker.test")
+    monkeypatch.setenv("CONTROL_TOKEN", TOKEN)
+    import bot.webhook_app as wh
+
+    monkeypatch.setattr(wh, "make_controller", lambda cfg: PlaylistCtrl())
+    c = TestClient(create_webhook_app(BotConfig()))
+    resp = c.get("/api/playlists", headers=auth())
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["ok"] is True
+    assert [p["id"] for p in data["playlists"]] == ["piano", "ambient"]
+    assert data["current"] == "playlist:piano"
+    assert data["now_playing"]["kind"] == "playlist"
+
+
+def test_set_playlist_switches_source(monkeypatch) -> None:
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:ABC")
+    monkeypatch.setenv("CONTROL_URL", "http://worker.test")
+    monkeypatch.setenv("CONTROL_TOKEN", TOKEN)
+    import bot.webhook_app as wh
+
+    plc = PlaylistCtrl()
+    monkeypatch.setattr(wh, "make_controller", lambda cfg: plc)
+    c = TestClient(create_webhook_app(BotConfig()))
+    resp = c.post("/api/playlist", json={"playlist_id": "piano"}, headers=auth())
+    assert resp.status_code == 200
+    assert resp.json()["ok"] is True
+    call = next(x for x in plc.calls if x[0] == "set_source")
+    assert call[1] == ("playlist:piano",)
+
+
+def test_set_playlist_rejects_bad_id(client: TestClient) -> None:
+    resp = client.post("/api/playlist", json={"playlist_id": "../evil"}, headers=auth())
+    assert resp.status_code == 400
+
+
+def test_settings_get_and_put(client: TestClient, ctrl: FakeController) -> None:
+    resp = client.get("/api/settings", headers=auth())
+    assert resp.status_code == 200
+    assert resp.json()["settings"]["audio_aac_bitrate"] == "192k"
+
+    resp = client.put(
+        "/api/settings",
+        json={"audio_aac_bitrate": "256k", "audio_loudnorm": False, "apply_to_streams": True},
+        headers=auth(),
+    )
+    assert resp.status_code == 200
+    call = next(c for c in ctrl.calls if c[0] == "update_settings")
+    assert call[1] == ("256k", False, True)
+
+
+def test_settings_requires_token(client: TestClient) -> None:
+    assert client.get("/api/settings").status_code == 401
+    assert client.put("/api/settings", json={"audio_loudnorm": False}).status_code == 401

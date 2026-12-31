@@ -42,6 +42,7 @@ from .playlists import (
 )
 from .proc_util import kill_process_tree, kill_process_tree_async, popen_flags
 from .resources import collect_resources
+from .runtime_settings import apply_runtime_settings, save_runtime_settings, validate_bitrate
 from .station_art import probe_image_size_cached, resolve_video_cover
 from .targets import Target, TargetStore, parse_seed
 from .version import __version__
@@ -329,6 +330,8 @@ class StreamerWorker:
         self.processes: dict[str, FFmpegProcess] = {}
         self.notifier = Notifier(cfg.bot_token, cfg.admin_ids)
         self.source = self._load_source() or cfg.radio_url
+        # runtime-настройки (кнопки бота/сайта) поверх .env: файл переживает рестарты
+        apply_runtime_settings(cfg)
         # энкодер видеодорожки: "auto" разрешается в _resolve_encoder (детект GPU)
         self.video_encoder = cfg.video_encoder or "libx264"
         # сеть из конструктора убрана: probe_radio_url блокирует до 36 с,
@@ -1171,6 +1174,52 @@ class StreamerWorker:
         self._sync_data_mtimes()
         return self.status()
 
+    # ---------- runtime-настройки качества ----------
+
+    def get_settings(self) -> dict[str, Any]:
+        """Текущие настройки звука: runtime-оверлей поверх значений .env."""
+        return {
+            "audio_aac_bitrate": self.cfg.audio_aac_bitrate,
+            "audio_loudnorm": self.cfg.audio_loudnorm,
+        }
+
+    async def update_settings(
+        self,
+        *,
+        audio_aac_bitrate: str | None = None,
+        audio_loudnorm: bool | None = None,
+        apply_to_streams: bool = False,
+    ) -> dict[str, Any]:
+        """Обновить настройки звука: к cfg сразу (новые спавны возьмут), в файл — на диск.
+
+        apply_to_streams=True — перезапустить идущие эфиры, чтобы битрейт/громкость
+        применились не при следующем рестарте, а сейчас (как смена станции).
+        """
+        if audio_aac_bitrate is not None:
+            validate_bitrate(audio_aac_bitrate)  # ValueError → 400 в _safe
+        saved = await asyncio.to_thread(
+            save_runtime_settings,
+            self.cfg.data_dir,
+            audio_aac_bitrate=audio_aac_bitrate,
+            audio_loudnorm=audio_loudnorm,
+        )
+        if audio_aac_bitrate is not None:
+            self.cfg.audio_aac_bitrate = saved["audio_aac_bitrate"]
+        if audio_loudnorm is not None:
+            self.cfg.audio_loudnorm = bool(saved["audio_loudnorm"])
+        record(
+            self.events,
+            "settings_change",
+            ", ".join(
+                f"{k}={saved[k]}"
+                for k in ("audio_aac_bitrate", "audio_loudnorm")
+                if k in saved
+            ),
+        )
+        if apply_to_streams:
+            await self._sync_enabled_streams(force=True)
+        return self.status()
+
     async def set_source(self, url: str) -> dict[str, Any]:
         playlist_id = parse_playlist_source(url)
         if playlist_id:
@@ -1648,12 +1697,25 @@ class StreamerWorker:
                 raise HTTPException(status_code=500, detail=str(exc)) from exc
             return {"ok": True, "favorites": ids, "added": added}
 
+        @app.get("/settings")
+        async def settings_get() -> dict:
+            return {"ok": True, "settings": self.get_settings()}
+
+        @app.put("/settings")
+        async def settings_put(body: SettingsBody) -> dict:
+            return await self._safe(
+                self.update_settings,
+                audio_aac_bitrate=body.audio_aac_bitrate,
+                audio_loudnorm=body.audio_loudnorm,
+                apply_to_streams=body.apply_to_streams,
+            )
+
         return app
 
     @staticmethod
-    async def _safe(func, *args) -> dict:
+    async def _safe(func, *args, **kwargs) -> dict:
         try:
-            return await func(*args)
+            return await func(*args, **kwargs)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -1712,6 +1774,14 @@ class FavoritesBody(BaseModel):
 
 class FavoriteToggleBody(BaseModel):
     id: str
+
+
+class SettingsBody(BaseModel):
+    """Патч runtime-настроек: None = поле не менять."""
+
+    audio_aac_bitrate: str | None = None
+    audio_loudnorm: bool | None = None
+    apply_to_streams: bool = False
 
 
 async def run_worker(cfg: WorkerConfig, host: str | None = None, port: int | None = None) -> None:

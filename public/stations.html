@@ -57,6 +57,38 @@
     <p class="onair-state" id="onair-state" aria-live="polite"></p>
   </section>
 
+  <section class="card" id="playlists-card" hidden>
+    <div class="card-head">
+      <h2 id="playlists">🎵 Сейчас в эфире и плейлисты</h2>
+    </div>
+    <p class="card-note">Плейлист — ваши mp3-треки по кругу вместо радио. «Сейчас в
+    эфире» показывает текущий источник воркера; кнопка переключает эфир.</p>
+    <p class="onair-state" id="now-playing-line"></p>
+    <div class="stations-grid" id="playlists-list"></div>
+    <p class="onair-state" id="playlists-state" aria-live="polite"></p>
+  </section>
+
+  <section class="card" id="quality-card" hidden>
+    <div class="card-head">
+      <h2>🎚 Качество звука</h2>
+    </div>
+    <p class="card-note">Настройки применяются к новым эфирам сразу; кнопка «Применить
+    к эфирам» перезапускает идущие потоки. Действуют на все цели воркера.</p>
+    <div class="onair-row">
+      <label for="q-bitrate">AAC-битрейт</label>
+      <select id="q-bitrate" class="text-input">
+        <option value="128k">128k — экономно</option>
+        <option value="192k">192k — стандарт</option>
+        <option value="256k">256k — высокое</option>
+        <option value="320k">320k — максимум</option>
+      </select>
+    </div>
+    <div class="onair-row">
+      <label class="check"><input type="checkbox" id="q-loudnorm" checked> нормализация громкости (EBU R128)</label>
+    </div>
+    <p class="onair-state" id="quality-state" aria-live="polite"></p>
+  </section>
+
   <p class="card-note" id="stations-token-hint" hidden>
     Чтобы включать станции с сайта, нужен токен управления — его вводят на странице
     <a class="text-link" href="metrics.html">Метрики</a>.

@@ -158,6 +158,19 @@
         setItem("st-bot", "работает", "is-ok");
         setItem("st-worker", "нет данных", "is-warn");
       }
+      // «Сейчас в эфире»: живой источник из /api/status (нужен токен на /api/*)
+      try {
+        const api = window.TGRadioApi;
+        const res = await api.status();
+        const nowItem = document.getElementById("st-now-item");
+        if (res.ok && res.data && nowItem) {
+          const np = res.data.now_playing || {};
+          nowItem.hidden = !np.title;
+          setItem("st-now", np.kind === "playlist" ? `🎵 ${np.title}` : `📻 ${np.title}`, "is-ok");
+        }
+      } catch (_) {
+        /* нет токена — блок просто скрыт */
+      }
     })();
   }
 
@@ -341,5 +354,151 @@
 
     render();
     loadCatalog();
+    initPlaylistsAndQuality(api);
+  }
+
+  // ---------- плейлисты и качество звука (stations.html, нужен токен) ----------
+  function initPlaylistsAndQuality(api) {
+    const plCard = document.getElementById("playlists-card");
+    const plList = document.getElementById("playlists-list");
+    const plState = document.getElementById("playlists-state");
+    const nowLine = document.getElementById("now-playing-line");
+    const qCard = document.getElementById("quality-card");
+    const qBitrate = document.getElementById("q-bitrate");
+    const qLoudnorm = document.getElementById("q-loudnorm");
+    const qState = document.getElementById("quality-state");
+    if (!plCard || !qCard || !api) return;
+
+    const setPlState = (text, cls) => {
+      if (!plState) return;
+      plState.textContent = text || "";
+      plState.className = "onair-state" + (cls ? " " + cls : "");
+    };
+    const setQState = (text, cls) => {
+      if (!qState) return;
+      qState.textContent = text || "";
+      qState.className = "onair-state" + (cls ? " " + cls : "");
+    };
+    const setNowLine = (np) => {
+      if (!nowLine) return;
+      if (!np || !np.title) {
+        nowLine.textContent = "";
+        return;
+      }
+      nowLine.textContent = np.kind === "playlist" ? `🎵 Сейчас в эфире: ${np.title}` : `📻 Сейчас в эфире: ${np.title}`;
+    };
+
+    const loadPlaylists = async () => {
+      const res = await api.playlists();
+      if (!res.ok) {
+        if (res.status === 401) return; // нет токена — блоки скрыты
+        setPlState(res.error || "плейлисты недоступны", "is-bad");
+        return;
+      }
+      const data = res.data || {};
+      setNowLine(data.now_playing);
+      const pls = Array.isArray(data.playlists) ? data.playlists : [];
+      plCard.hidden = false;
+      if (plList) {
+        plList.replaceChildren();
+        for (const pl of pls) {
+          const entry = document.createElement("article");
+          entry.className = "station";
+          const head = document.createElement("div");
+          head.className = "station-head";
+          const name = document.createElement("div");
+          name.className = "station-name";
+          name.textContent = `🎵 ${pl.title || pl.id}`;
+          head.append(name);
+          entry.append(head);
+          const genre = document.createElement("div");
+          genre.className = "station-genre";
+          const count = Array.isArray(pl.tracks) ? pl.tracks.length : 0;
+          genre.textContent = `треков: ${count}`;
+          entry.append(genre);
+          const actions = document.createElement("div");
+          actions.className = "station-actions";
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "btn is-small";
+          const current = String(data.current || "");
+          const isCurrent = current === `playlist:${pl.id}`;
+          btn.textContent = isCurrent ? "играет" : "В эфир";
+          if (isCurrent) btn.disabled = true;
+          btn.addEventListener("click", async () => {
+            if (!window.confirm(`Включить плейлист «${pl.title || pl.id}» как общий источник?`)) return;
+            setPlState(`включаем «${pl.title || pl.id}»…`);
+            const r2 = await api.setPlaylist(pl.id);
+            if (r2.ok) {
+              setPlState(`«${pl.title || pl.id}» — в эфире`, "is-ok");
+              loadPlaylists();
+            } else {
+              setPlState(r2.error || "не получилось", "is-bad");
+            }
+          });
+          actions.append(btn);
+          entry.append(actions);
+          plList.append(entry);
+        }
+        if (!pls.length) {
+          const p = document.createElement("p");
+          p.className = "card-note";
+          p.textContent = "Плейлистов пока нет — положите mp3 и playlist.json в data/playlists/<id>/ на сервере.";
+          plList.append(p);
+        }
+      }
+    };
+
+    const loadQuality = async () => {
+      const res = await api.getSettings();
+      if (!res.ok) {
+        if (res.status !== 401) setQState(res.error || "настройки недоступны", "is-bad");
+        return;
+      }
+      qCard.hidden = false;
+      const s = res.data.settings || {};
+      if (qBitrate) qBitrate.value = String(s.audio_aac_bitrate || "192k");
+      if (qLoudnorm) qLoudnorm.checked = Boolean(s.audio_loudnorm);
+    };
+
+    const saveQuality = async (applyToStreams) => {
+      const patch = {
+        audio_aac_bitrate: qBitrate ? qBitrate.value : null,
+        audio_loudnorm: qLoudnorm ? qLoudnorm.checked : null,
+        apply_to_streams: Boolean(applyToStreams),
+      };
+      setQState(applyToStreams ? "применяем к эфирам…" : "сохраняем…");
+      const res = await api.updateSettings(patch);
+      if (res.ok) {
+        setQState(applyToStreams ? "✅ применено — эфиры перезапускаются" : "✅ сохранено", "is-ok");
+      } else {
+        setQState(res.error || "не получилось", "is-bad");
+      }
+    };
+
+    if (qBitrate) qBitrate.addEventListener("change", () => saveQuality(false));
+    if (qLoudnorm) qLoudnorm.addEventListener("change", () => saveQuality(false));
+    const applyBtn = document.createElement("button");
+    applyBtn.type = "button";
+    applyBtn.className = "btn is-small";
+    applyBtn.textContent = "Применить к эфирам";
+    applyBtn.addEventListener("click", () => saveQuality(true));
+    const qActions = document.createElement("div");
+    qActions.className = "card-actions";
+    qActions.append(applyBtn);
+    (qCard.querySelector(".card-head") || qCard).append(qActions);
+
+    if (api.hasToken()) {
+      loadPlaylists();
+      loadQuality();
+    } else {
+      const check = setInterval(() => {
+        if (api.hasToken()) {
+          clearInterval(check);
+          loadPlaylists();
+          loadQuality();
+        }
+      }, 3000);
+    }
   }
 })();

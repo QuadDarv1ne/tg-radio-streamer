@@ -89,6 +89,20 @@ class Controller(ABC):
         """Доступные музыкальные плейлисты [{id, title, tracks}]."""
 
     @abstractmethod
+    async def get_settings(self) -> dict[str, Any]:
+        """Runtime-настройки качества эфира (audio_aac_bitrate, audio_loudnorm)."""
+
+    @abstractmethod
+    async def update_settings(
+        self,
+        *,
+        audio_aac_bitrate: str | None = None,
+        audio_loudnorm: bool | None = None,
+        apply_to_streams: bool = False,
+    ) -> dict[str, Any]:
+        """Изменить runtime-настройки; apply_to_streams — перезапустить эфиры сейчас."""
+
+    @abstractmethod
     async def metrics_text(self) -> str:
         """Тело /metrics воркера в формате Prometheus (text exposition)."""
 
@@ -99,9 +113,9 @@ class LocalController(Controller):
     def __init__(self, worker) -> None:
         self._worker = worker
 
-    async def _call(self, method, *args):
+    async def _call(self, method, *args, **kwargs):
         try:
-            return await method(*args)
+            return await method(*args, **kwargs)
         except ValueError as exc:
             raise ControllerError(str(exc)) from exc
 
@@ -154,10 +168,27 @@ class LocalController(Controller):
         return await self._call(self._worker.probe_stations_catalog)
 
     async def favorites(self) -> list[str]:
-        return self._worker.favorites_snapshot()
+        return await self._call(self._worker.favorites_snapshot)
 
     async def toggle_favorite(self, station_id: str) -> dict[str, Any]:
-        return self._worker.toggle_favorite(station_id)
+        return await self._call(self._worker.toggle_favorite, station_id)
+
+    async def get_settings(self) -> dict[str, Any]:
+        return self._worker.get_settings()
+
+    async def update_settings(
+        self,
+        *,
+        audio_aac_bitrate: str | None = None,
+        audio_loudnorm: bool | None = None,
+        apply_to_streams: bool = False,
+    ) -> dict[str, Any]:
+        return await self._call(
+            self._worker.update_settings,
+            audio_aac_bitrate=audio_aac_bitrate,
+            audio_loudnorm=audio_loudnorm,
+            apply_to_streams=apply_to_streams,
+        )
 
     async def playlists(self) -> list[dict[str, Any]]:
         from streamer.playlists import list_playlists
@@ -276,6 +307,25 @@ class RemoteController(Controller):
     async def toggle_favorite(self, station_id: str) -> dict[str, Any]:
         return await self._request("POST", "/favorites/toggle", {"id": station_id})
 
+    async def get_settings(self) -> dict[str, Any]:
+        data = await self._request("GET", "/settings")
+        st = data.get("settings", {})
+        return st if isinstance(st, dict) else {}
+
+    async def update_settings(
+        self,
+        *,
+        audio_aac_bitrate: str | None = None,
+        audio_loudnorm: bool | None = None,
+        apply_to_streams: bool = False,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {"apply_to_streams": apply_to_streams}
+        if audio_aac_bitrate is not None:
+            body["audio_aac_bitrate"] = audio_aac_bitrate
+        if audio_loudnorm is not None:
+            body["audio_loudnorm"] = audio_loudnorm
+        return await self._request("PUT", "/settings", body)
+
     async def playlists(self) -> list[dict[str, Any]]:
         data = await self._request("GET", "/playlists")
         items = data.get("playlists", [])
@@ -354,6 +404,18 @@ class OfflineController(Controller):
         return []
 
     async def toggle_favorite(self, station_id: str) -> dict[str, Any]:
+        raise ControllerError(self.MESSAGE)
+
+    async def get_settings(self) -> dict[str, Any]:
+        return {}
+
+    async def update_settings(
+        self,
+        *,
+        audio_aac_bitrate: str | None = None,
+        audio_loudnorm: bool | None = None,
+        apply_to_streams: bool = False,
+    ) -> dict[str, Any]:
         raise ControllerError(self.MESSAGE)
 
     async def playlists(self) -> list[dict[str, Any]]:

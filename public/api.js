@@ -82,6 +82,11 @@ window.TGRadioApi = (() => {
     request("/api/station", { method: "POST", body: { target, station_id: stationId } });
   const toggleFavorite = (stationId) =>
     request("/api/favorite", { method: "POST", body: { station_id: stationId } });
+  const playlists = () => request("/api/playlists");
+  const setPlaylist = (playlistId) =>
+    request("/api/playlist", { method: "POST", body: { playlist_id: playlistId } });
+  const getSettings = () => request("/api/settings");
+  const updateSettings = (patch) => request("/api/settings", { method: "PUT", body: patch });
 
   /* ---------- форматирование ---------- */
 
@@ -194,6 +199,10 @@ window.TGRadioApi = (() => {
     stations,
     setStation,
     toggleFavorite,
+    playlists,
+    setPlaylist,
+    getSettings,
+    updateSettings,
     fmtBytes,
     fmtDuration,
     fmtPercent,

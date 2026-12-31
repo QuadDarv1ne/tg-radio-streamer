@@ -28,7 +28,8 @@ def main_keyboard() -> dict[str, Any]:
             [_btn("📈 Сводка", "sum"), _btn("⚙️ Настройки", "tst")],
             [_btn("📻 Радиостанции", "rad"), _btn("🎵 Плейлисты", "p:l")],
             [_btn("🔀 Раздельные эфиры", "pl"), _btn("🗂 События", "ev")],
-            [_btn("🔑 Доступ", "acc"), _btn("🔄 С диска", "rld")],
+            [_btn("🎚 Качество звука", "cfg:"), _btn("🔄 С диска", "rld")],
+            [_btn("🔑 Доступ", "acc")],
         ]
     }
 
@@ -93,6 +94,29 @@ def playlists_keyboard(
     if not rows:
         rows.append([_btn("(плейлистов нет)", "p:l")])
     rows.append([_btn("🏠 Меню", "stat")])
+    return {"inline_keyboard": rows}
+
+
+def audio_settings_keyboard(settings: dict[str, Any]) -> dict[str, Any]:
+    """Экран «Качество эфира»: громкость (loudnorm) и AAC-битрейт.
+
+    Колбэки: cfg:ln — переключить нормализацию громкости, cfg:b:<id> — битрейт.
+    """
+    ln = bool(settings.get("audio_loudnorm", True))
+    current_br = str(settings.get("audio_aac_bitrate", "192k"))
+
+    rows: list[list[dict[str, str]]] = [
+        [_btn(("🔊 Нормализация громкости: вкл" if ln else "🔇 Нормализация громкости: выкл"), "cfg:ln")],
+    ]
+    for br_id, label in (
+        ("128", "128k — экономно"),
+        ("192", "192k — стандарт"),
+        ("256", "256k — высокое"),
+        ("320", "320k — максимум"),
+    ):
+        mark = "✓ " if current_br == f"{br_id}k" else ""
+        rows.append([_btn(f"{mark}{label}", f"cfg:b:{br_id}")])
+    rows.append([_btn("🔄 Применить к эфирам", "cfg:apply"), _btn("🏠 Меню", "stat")])
     return {"inline_keyboard": rows}
 
 
