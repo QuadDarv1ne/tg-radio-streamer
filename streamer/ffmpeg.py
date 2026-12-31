@@ -307,10 +307,11 @@ def build_args(
         args += ["-threads", str(ffmpeg_threads)]
     if source_url.startswith("filelist:"):
         # плейлист: concat-файл с абсолютными путями mp3.
-        # -stream_loop -1 — бесконечный цикл; -re не нужен (файлы читаются
-        # быстрее реального времени, ffmpeg сам держит темп через -re на выходе);
-        # reconnect-флаги не нужны — сеть не участвует.
-        args += ["-stream_loop", "-1", "-f", "concat", "-safe", "0", "-i", source_url[len("filelist:") :]]
+        # -stream_loop -1 — бесконечный цикл; -re — чтение в реальном времени:
+        # без него ffmpeg читает локальные файлы со скоростью диска, и при
+        # затыке выхода (таймаут RTMP) буферы раздуваются до OOM (наблюдалось:
+        # 1.5 ГБ и убийство ядром). reconnect-флаги не нужны — источник локальный.
+        args += ["-re", "-stream_loop", "-1", "-f", "concat", "-safe", "0", "-i", source_url[len("filelist:") :]]
     else:
         args += ["-fflags", "+genpts", "-re"]
         if source_url.startswith(("http://", "https://")):

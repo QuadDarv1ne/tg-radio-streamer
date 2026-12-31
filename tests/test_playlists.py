@@ -163,12 +163,13 @@ def test_playlist_cover(tmp_path: Path) -> None:
 def test_build_args_playlist_concat_loop() -> None:
     args = build_args(source_url="filelist:C:/data/playlists/piano/.concat.m3u", target_url="rtmps://t/123")
     joined = " ".join(args)
-    # цикл и concat-вход; reconnect не нужен (локальные файлы)
+    # цикл и concat-вход; -re — темп реального времени (защита от OOM при затыке
+    # выхода); reconnect не нужен (локальные файлы)
     assert "-stream_loop -1" in joined
     assert "-f concat" in joined
     assert "-safe 0" in joined
     assert "-reconnect" not in joined
-    assert "-re " not in joined
+    assert " -re " in f" {joined} "
 
 
 def test_build_args_radio_unchanged() -> None:
