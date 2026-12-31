@@ -40,12 +40,16 @@ def playlist_roots(data_dir: str) -> list[str]:
 
 
 def playlist_dir(data_dir: str, playlist_id: str) -> str:
-    """Каталог плейлиста: сначала data/playlists/<id>, потом assets/playlists/<id>."""
+    """Каталог плейлиста: сначала data/playlists/<id>, потом assets/playlists/<id>.
+
+    Каталог без playlist.json не считается плейлистом — иначе пустой
+    data/playlists/<id> (создаётся build_concat_file) затенял бы встроенный.
+    """
     if not PLAYLIST_RE.fullmatch("playlist:" + playlist_id):
         return ""
     for root in playlist_roots(data_dir):
         path = os.path.join(root, playlist_id)
-        if os.path.isdir(path):
+        if os.path.isfile(os.path.join(path, "playlist.json")):
             return path
     return ""
 

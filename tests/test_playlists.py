@@ -138,6 +138,12 @@ def test_build_concat_bundled_writes_to_data_dir(tmp_path: Path, monkeypatch) ->
     out = build_concat_file(pl, str(data_dir))
     assert out == str(data_dir / "playlists" / "piano" / ".concat.m3u")
     assert "a.mp3" in Path(out).read_text(encoding="utf-8")
+    # пустой data/playlists/<id> (создан build_concat_file) НЕ затеняет встроенный:
+    # повторная загрузка и пересборка работают
+    pl2 = load_playlist(str(data_dir), "piano")
+    assert pl2 is not None and pl2["tracks"] == ["a.mp3"]
+    out2 = build_concat_file(pl2, str(data_dir))
+    assert "a.mp3" in Path(out2).read_text(encoding="utf-8")
 
 
 # ---------- обложка ----------
