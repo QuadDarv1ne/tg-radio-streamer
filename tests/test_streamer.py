@@ -378,6 +378,9 @@ class FakeProc:
     def last_error(self) -> str:
         return ""
 
+    def memory_mb(self) -> float | None:
+        return None
+
     def is_running(self) -> bool:
         return self.running
 

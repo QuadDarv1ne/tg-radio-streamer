@@ -13,6 +13,7 @@ EVENT_LABELS: dict[str, tuple[str, str]] = {
     "stream_down": ("🔴", "падение"),
     "stream_ok": ("🟢", "восстановлено"),
     "stream_spawn_fail": ("⚠️", "не запускается"),
+    "stream_restart_forced": ("🔄", "принудительный рестарт"),
     "source_change": ("📻", "смена станции"),
     "key_rotate": ("🔁", "ротация ключа"),
     "target_add": ("➕", "цель добавлена"),

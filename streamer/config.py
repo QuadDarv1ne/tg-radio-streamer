@@ -89,6 +89,13 @@ class WorkerConfig:
     # Период проверок watchdog (жив ли ffmpeg), секунды.
     watchdog_interval: float = field(default_factory=lambda: float(os.getenv("WATCHDOG_INTERVAL", "5")))
 
+    # Потолок RSS одного ffmpeg, МБ. При превышении watchdog принудительно
+    # перезапускает группу: tee-MUXER буферизует в отвалившийся RTMP-эфир
+    # (сокет CLOSE-WAIT), процесс жив, но память растёт ~1.5 МБ/с и кончается
+    # ОЗУ (реальный случай 31.12.2026: OOM-killer убил ffmpeg, ВМ ушла в load 12).
+    # 0 — проверка выключена.
+    ffmpeg_max_rss_mb: int = field(default_factory=lambda: int(os.getenv("FFMPEG_MAX_RSS_MB", "700")))
+
     backup_on_target_change: bool = field(
         default_factory=lambda: os.getenv("BACKUP_ON_TARGET_CHANGE", "1").lower() in ("1", "true", "yes", "on")
     )

@@ -269,6 +269,24 @@ class FFmpegProcess:
     def is_running(self) -> bool:
         return self.proc is not None and self.proc.returncode is None
 
+    def memory_mb(self) -> float | None:
+        """RSS процесса в МБ по /proc/<pid>/statm (Linux) или None.
+
+        Для memory-guard'а watchdog: tee-мультиплексор буферизует в отвалившийся
+        RTMP-эфир (сокет CLOSE-WAIT) — процесс жив, но память неограниченно растёт.
+        """
+        pid = self.proc.pid if self.proc is not None else None
+        if pid is None:
+            return None
+        try:
+            with open(f"/proc/{pid}/statm", encoding="ascii") as fh:
+                resident_pages = int(fh.read().split()[1])
+        except (OSError, IndexError, ValueError):
+            return None
+        # SC_PAGE_SIZE существует только на Unix; /proc там же — ветка Linux-only
+        page_kb = os.sysconf("SC_PAGE_SIZE") // 1024  # type: ignore[attr-defined]
+        return round(resident_pages * page_kb / 1024, 1)
+
     @property
     def returncode(self) -> int | None:
         if self.proc is not None and self.proc.returncode is not None:
@@ -1365,6 +1383,7 @@ class StreamerWorker:
                     "running": bool(proc and proc.is_running()),
                     "uptime": proc.uptime() if proc else 0,
                     "restarts": proc.restarts if proc else 0,
+                    "memory_mb": proc.memory_mb() if proc and proc.is_running() else None,
                     "last_error": last_error[-200:],
                     "last_spawn_ago": last_spawn_ago,
                     "preset": t.preset,
@@ -1475,6 +1494,26 @@ class StreamerWorker:
                 log.warning(
                     "[%s] tee потерял slave («continuing»), форсирую рестарт группы",
                     proc.name,
+                )
+        if running_ok and proc is not None and self.cfg.ffmpeg_max_rss_mb > 0:
+            # Memory-guard: tee буферизует в отвалившийся RTMP-эфир (сокет
+            # CLOSE-WAIT, удалённая сторона закрыла соединение), процесс жив и
+            # «continuing» не пишет, но RSS растёт ~1.5 МБ/с — раньше кончалась
+            # ОЗУ (OOM-killer, 31.12.2026). При превышении потолка — рестарт.
+            rss = proc.memory_mb()
+            if rss is not None and rss > self.cfg.ffmpeg_max_rss_mb:
+                running_ok = False
+                log.warning(
+                    "[%s] RSS %.0f МБ > потолка %d МБ (буферизация в мёртвый эфир?), форсирую рестарт группы",
+                    proc.name,
+                    rss,
+                    self.cfg.ffmpeg_max_rss_mb,
+                )
+                record(
+                    self.events,
+                    "stream_restart_forced",
+                    f"RSS {rss:.0f} МБ > {self.cfg.ffmpeg_max_rss_mb} МБ",
+                    name=", ".join(names),
                 )
         if running_ok:
             if proc is not None and proc.crashed and proc.uptime() > 60:

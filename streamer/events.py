@@ -25,6 +25,7 @@ EVENT_TYPES: tuple[str, ...] = (
     "stream_down",  # ffmpeg цели упал, перезапускаю
     "stream_ok",  # поток стабилен после сбоя
     "stream_spawn_fail",  # цель не запускается (ValueError спавна)
+    "stream_restart_forced",  # принудительный рестарт: RSS выше потолка (memory-guard)
     "source_change",  # сменён источник (воркер/цель/платформа)
     "key_rotate",  # ключ цели обновлён (/add)
     "target_add",  # цель добавлена
