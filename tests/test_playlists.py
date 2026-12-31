@@ -119,6 +119,27 @@ def test_build_concat_in_user_dir_overrides_bundled(tmp_path: Path) -> None:
     assert "own.mp3" in Path(out).read_text(encoding="utf-8")
 
 
+def test_build_concat_bundled_writes_to_data_dir(tmp_path: Path, monkeypatch) -> None:
+    """Встроенный плейлист (assets, только чтение для сервиса): concat-файл
+    пишется в data_dir, а не в каталог плейлиста — иначе PermissionError
+    (падало на ВМ: watchdog-цикл не мог собрать piano-плейлист)."""
+    import streamer.playlists as playlists_mod
+
+    bundle = tmp_path / "assets" / "playlists"
+    (bundle / "piano").mkdir(parents=True)
+    (bundle / "piano" / "a.mp3").write_bytes(b"x")
+    (bundle / "piano" / "playlist.json").write_text(
+        json.dumps({"id": "piano", "title": "P", "tracks": ["a.mp3"]}), encoding="utf-8"
+    )
+    monkeypatch.setattr(playlists_mod, "_BUNDLED_ROOT", str(bundle))
+    data_dir = tmp_path / "data"
+    pl = load_playlist(str(data_dir), "piano")
+    assert pl is not None
+    out = build_concat_file(pl, str(data_dir))
+    assert out == str(data_dir / "playlists" / "piano" / ".concat.m3u")
+    assert "a.mp3" in Path(out).read_text(encoding="utf-8")
+
+
 # ---------- обложка ----------
 
 

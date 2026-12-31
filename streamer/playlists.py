@@ -91,7 +91,9 @@ def build_concat_file(playlist: dict, data_dir: str) -> str:
     """Временный concat-файл для ffmpeg (-f concat -safe 0 -i filelist).
 
     Пишется в data/playlists/<id>/.concat.m3u — переживает перезапуски воркера,
-    пути абсолютные (ffmpeg читает файлы построчно).
+    пути абсолютные (ffmpeg читает файлы построчно). ВАЖНО: даже для встроенных
+    плейлистов (assets/playlists — только чтение для сервиса) файл кладётся в
+    data_dir, иначе PermissionError роняет watchdog-цикл.
     """
     pid = playlist["id"]
     directory = playlist_dir(data_dir, pid)
@@ -108,7 +110,9 @@ def build_concat_file(playlist: dict, data_dir: str) -> str:
         lines.append(f"file '{safe}'")
     if not lines:
         raise ValueError(f"В плейлисте {pid} нет доступных треков")
-    out = os.path.join(directory, ".concat.m3u")
+    out_dir = os.path.join(data_dir, _USER_ROOT_NAME, pid)
+    os.makedirs(out_dir, exist_ok=True)
+    out = os.path.join(out_dir, ".concat.m3u")
     tmp = out + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
         fh.write("\n".join(lines) + "\n")
