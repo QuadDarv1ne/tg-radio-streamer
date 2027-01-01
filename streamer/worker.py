@@ -264,9 +264,16 @@ class FFmpegProcess:
                 size = fh.tell()
                 fh.seek(max(0, size - 4000))
                 lines = fh.read().decode("utf-8", errors="replace").strip().splitlines()
-            # только текущая сессия: всё до маркера спавна — прошлые сессии
-            if _SESSION_MARKER in lines:
-                lines = lines[lines.index(_SESSION_MARKER) + 1 :]
+            # только текущая сессия: всё до маркера спавна — прошлые сессии.
+            # Берём ПОСЛЕДНИЙ маркер в окне: при частых рестартах (волна
+            # деградации RTMP) окно в 4000 байт может содержать несколько
+            # маркеров, и поиск ПЕРВОГО подмешивал ошибки промежуточных
+            # упавших сессий в last_error живого потока (наблюдено в /status:
+            # «Error while filtering: Connection timed out» у running-цели,
+            # хотя текущая сессия чистая).
+            marker_idx = [i for i, line in enumerate(lines) if _SESSION_MARKER in line]
+            if marker_idx:
+                lines = lines[marker_idx[-1] + 1 :]
             value = ""
             for line in reversed(lines):
                 text = line.strip()

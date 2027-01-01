@@ -234,6 +234,39 @@ def test_last_error_real_error_after_trailer_noise(tmp_path) -> None:
     assert "Connection timed out" in proc.last_error
 
 
+def test_last_error_uses_last_marker_not_first(tmp_path) -> None:
+    """При частых рестартах окно лога содержит несколько маркеров сессий.
+    last_error должен смотреть только после ПОСЛЕДНЕГО маркера: ошибки
+    промежуточных упавших сессий не должны висеть у живой цели.
+    (Раньше искался ПЕРВЫЙ маркер — подмешивались ошибки intermediate-сессий.)"""
+    proc = _make_proc(
+        tmp_path,
+        [
+            worker_mod._SESSION_MARKER,
+            "[tcp @ 0x1] Connection timed out",  # ошибка сессии №1 (между маркерами)
+            worker_mod._SESSION_MARKER,
+            "[tcp @ 0x2] Connection timed out",  # ошибка сессии №2 (между маркерами)
+            worker_mod._SESSION_MARKER,
+            # после последнего маркера — чистая текущая сессия
+        ],
+    )
+    assert proc.last_error == ""
+
+
+def test_last_error_after_last_marker_shown(tmp_path) -> None:
+    """Ошибка текущей сессии (после последнего маркера) показывается."""
+    proc = _make_proc(
+        tmp_path,
+        [
+            worker_mod._SESSION_MARKER,
+            "[tcp @ 0x1] Connection timed out",
+            worker_mod._SESSION_MARKER,
+            "[tcp @ 0x2] Connection timed out",
+        ],
+    )
+    assert "Connection timed out" in proc.last_error
+
+
 def test_last_error_empty_log(tmp_path) -> None:
     proc = _make_proc(tmp_path, [])
     assert proc.last_error == ""
