@@ -305,8 +305,17 @@ def build_args(
     args = ["-hide_banner", "-loglevel", "warning"]
     if ffmpeg_threads > 0:
         args += ["-threads", str(ffmpeg_threads)]
-    if source_url.startswith("filelist:"):
-        # плейлист: concat-файл с абсолютными путями mp3.
+    if source_url.startswith("fileloop:"):
+        # плейлист, заранее склеенный в один mp3 (playlists.build_merged_audio).
+        # Один файл крутится без concat-деmuxer'а: на ffmpeg 6.1.1 связка
+        # -stream_loop + concat падает на границе цикла ("Error during
+        # demuxing: Operation not permitted") и стрим продолжает идти БЕЗ
+        # звука. -re — темп реального времени (защита от OOM при затыке
+        # выхода); reconnect не нужен — источник локальный.
+        args += ["-re", "-stream_loop", "-1", "-i", source_url[len("fileloop:") :]]
+    elif source_url.startswith("filelist:"):
+        # плейлист: concat-файл с абсолютными путями mp3 (резервный путь,
+        # когда предсклейка не удалась).
         # -stream_loop -1 — бесконечный цикл; -re — чтение в реальном времени:
         # без него ffmpeg читает локальные файлы со скоростью диска, и при
         # затыке выхода (таймаут RTMP) буферы раздуваются до OOM (наблюдалось:

@@ -172,6 +172,105 @@ def test_build_args_playlist_concat_loop() -> None:
     assert " -re " in f" {joined} "
 
 
+def test_build_args_fileloop_single_file() -> None:
+    # предсклеенный mp3: цикл по ОДНОМУ файлу, без concat-деmuxer'а
+    # (на ffmpeg 6.1.1 -stream_loop + concat падает на границе цикла
+    # и стрим идёт без звука)
+    args = build_args(source_url="fileloop:C:/data/playlists/piano/.playlist.mp3", target_url="rtmps://t/123")
+    joined = " ".join(args)
+    assert "-stream_loop -1" in joined
+    assert "-f concat" not in joined
+    assert "-reconnect" not in joined
+    assert " -re " in f" {joined} "
+    assert "C:/data/playlists/piano/.playlist.mp3" in args
+
+
+# ---------- предсклейка в один mp3 ----------
+
+
+def _fake_ffmpeg_run(monkeypatch, *, fail: bool = False):
+    """Подменяет subprocess.run в модуле playlists; считает вызовы.
+
+    При успехе создаёт выходной файл (cmd[-1]), как настоящий ffmpeg.
+    """
+    import streamer.playlists as playlists_mod
+
+    calls: list[list[str]] = []
+
+    def run(cmd, **kwargs):
+        calls.append(list(cmd))
+
+        class _Res:
+            returncode = 1 if fail else 0
+            stderr = b"boom" if fail else b""
+            stdout = b""
+
+        if not fail:
+            Path(cmd[-1]).write_bytes(b"MERGED")
+        return _Res()
+
+    monkeypatch.setattr(playlists_mod.subprocess, "run", run)
+    return calls
+
+
+def test_build_merged_audio_creates_and_caches(tmp_path: Path, monkeypatch) -> None:
+    from streamer.playlists import build_merged_audio
+
+    _make_playlist(tmp_path)
+    pl = load_playlist(str(tmp_path), "tst1")
+    assert pl is not None
+    calls = _fake_ffmpeg_run(monkeypatch)
+    out = build_merged_audio(pl, str(tmp_path), "ffmpeg")
+    assert out.endswith(os.path.join(".playlist.mp3"))
+    assert os.path.isfile(out)
+    assert Path(out).read_bytes() == b"MERGED"
+    # повторный вызов — кэш по составу треков, ffmpeg не дёргается
+    out2 = build_merged_audio(pl, str(tmp_path), "ffmpeg")
+    assert out2 == out
+    assert len(calls) == 1
+
+
+def test_build_merged_audio_rebuilds_on_track_change(tmp_path: Path, monkeypatch) -> None:
+    from streamer.playlists import build_merged_audio
+
+    d = _make_playlist(tmp_path)
+    pl = load_playlist(str(tmp_path), "tst1")
+    assert pl is not None
+    calls = _fake_ffmpeg_run(monkeypatch)
+    build_merged_audio(pl, str(tmp_path), "ffmpeg")
+    # трек изменён (размер+mtime) → пересклейка
+    track = d / "01. a.mp3"
+    track.write_bytes(b"fake-mp3-longer")
+    os.utime(track, ns=(1_000_000_000_000_000_000, 1_000_000_000_000_000_000))
+    build_merged_audio(pl, str(tmp_path), "ffmpeg")
+    assert len(calls) == 2
+
+
+def test_build_merged_audio_failure_returns_empty(tmp_path: Path, monkeypatch) -> None:
+    from streamer.playlists import build_merged_audio
+
+    _make_playlist(tmp_path)
+    pl = load_playlist(str(tmp_path), "tst1")
+    assert pl is not None
+    _fake_ffmpeg_run(monkeypatch, fail=True)
+    assert build_merged_audio(pl, str(tmp_path), "ffmpeg") == ""
+    # мусорный tmp не остался
+    assert not os.path.isfile(os.path.join(str(tmp_path), "playlists", "tst1", ".playlist.mp3.tmp"))
+
+
+def test_build_merged_audio_no_available_tracks(tmp_path: Path, monkeypatch) -> None:
+    from streamer.playlists import build_merged_audio
+
+    d = _make_playlist(tmp_path, tracks=["gone.mp3"])
+    (d / "gone.mp3").unlink()
+    pl = load_playlist(str(tmp_path), "tst1")
+    assert pl is not None
+    calls = _fake_ffmpeg_run(monkeypatch)
+    # ни одного доступного трека → "" без вызова ffmpeg
+    assert build_merged_audio(pl, str(tmp_path), "ffmpeg") == ""
+    assert calls == []
+
+
 def test_build_args_radio_unchanged() -> None:
     args = build_args(source_url="https://example.com/stream.mp3", target_url="rtmps://t/123")
     joined = " ".join(args)
@@ -227,7 +326,8 @@ def _run(coro: Any) -> Any:
 # ---------- ffmpeg source для плейлиста через воркер ----------
 
 
-def test_worker_playlist_source_for_ffmpeg(tmp_path: Path) -> None:
+def test_worker_playlist_source_for_ffmpeg(tmp_path: Path, monkeypatch) -> None:
+    from streamer import worker as worker_mod
     from streamer.config import WorkerConfig
     from streamer.worker import StreamerWorker
 
@@ -236,9 +336,17 @@ def test_worker_playlist_source_for_ffmpeg(tmp_path: Path) -> None:
     cfg.data_dir = str(tmp_path)
     worker = StreamerWorker.__new__(StreamerWorker)
     worker.cfg = cfg
+    # склейка не удалась → откат на concat-файл (filelist:)
+    monkeypatch.setattr(worker_mod, "build_merged_audio", lambda pl, dd, fb="": "")
     out = worker._playlist_source_for_ffmpeg("playlist:piano")
     assert out.startswith("filelist:")
     assert out.endswith(".concat.m3u")
+    # склейка удалась → предсклеенный mp3 (fileloop:)
+    monkeypatch.setattr(
+        worker_mod, "build_merged_audio", lambda pl, dd, fb="": "/data/playlists/piano/.playlist.mp3"
+    )
+    out2 = worker._playlist_source_for_ffmpeg("playlist:piano")
+    assert out2 == "fileloop:/data/playlists/piano/.playlist.mp3"
     # не-плейлист проходит насквозь
     assert worker._playlist_source_for_ffmpeg("https://x/y") == "https://x/y"
 

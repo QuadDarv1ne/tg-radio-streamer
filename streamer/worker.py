@@ -36,6 +36,7 @@ from .metrics import render_prometheus
 from .notify import Notifier
 from .playlists import (
     build_concat_file,
+    build_merged_audio,
     list_playlists,
     load_playlist,
     parse_playlist_source,
@@ -421,7 +422,12 @@ class StreamerWorker:
         return value
 
     def _playlist_source_for_ffmpeg(self, url: str) -> str:
-        """playlist:<id> → filelist:<путь к concat-файлу> (или url, если не плейлист)."""
+        """playlist:<id> → fileloop:<склеенный mp3> или filelist:<concat-файл>
+        (или url, если не плейлист).
+
+        Предпочтительна предсклейка в один mp3: на ffmpeg 6.1.1 -stream_loop +
+        concat demuxer падает на границе цикла и стрим идёт без звука.
+        """
         pid = parse_playlist_source(url)
         if not pid:
             return url
@@ -429,6 +435,12 @@ class StreamerWorker:
         if not pl:
             log.warning("Плейлист %s исчез — оставляю источник как есть", pid)
             return url
+        try:
+            merged = build_merged_audio(pl, self.cfg.data_dir, self.cfg.ffmpeg_bin)
+            if merged:
+                return "fileloop:" + merged
+        except Exception:
+            log.exception("Склейка плейлиста %s не удалась — откат на concat-файл", pid)
         try:
             return "filelist:" + build_concat_file(pl, self.cfg.data_dir)
         except ValueError as exc:

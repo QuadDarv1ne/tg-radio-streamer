@@ -2,8 +2,11 @@
 
 Плейлист — папка с mp3-файлами и playlist.json:
     {"id": "piano", "title": "Фортепиано", "tracks": ["01. ... .mp3", ...]}
-Источник для ffmpeg собирается в concat-файл (filelist), крутится по кругу
-(-stream_loop -1) — локальные файлы, сеть не нужна, радио-молчание невозможно.
+Источник для ffmpeg: предпочтительно предсклеивание в один mp3 (fileloop:,
+build_merged_audio) — на ffmpeg 6.1.1 связка -stream_loop + concat demuxer
+падает на границе цикла и стрим идёт без звука; при неудаче склейки —
+откат на concat-файл (filelist:). Локальные файлы, сеть не нужна,
+радио-молчание невозможно.
 
 Синтаксис playlist:<id>; плейлисты ищутся в <data_dir>/playlists/<id> и в
 assets/playlists/<id> (встроенные в пакет).
@@ -11,10 +14,12 @@ assets/playlists/<id> (встроенные в пакет).
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
 import re
+import subprocess
 
 log = logging.getLogger(__name__)
 
@@ -122,6 +127,93 @@ def build_concat_file(playlist: dict, data_dir: str) -> str:
         fh.write("\n".join(lines) + "\n")
     os.replace(tmp, out)
     return out
+
+
+def build_merged_audio(playlist: dict, data_dir: str, ffmpeg_bin: str = "ffmpeg") -> str:
+    """Предсклейка плейлиста в один mp3: data/playlists/<id>/.playlist.mp3.
+
+    Зачем: на ffmpeg 6.1.1 (Ubuntu 24.04) связка -stream_loop -1 + concat
+    demuxer падает на границе цикла ("Error during demuxing: Operation not
+    permitted") — процесс продолжает работать уже БЕЗ звука. Один файл
+    крутится штатно, поэтому плейлист заранее склеивается одноразовым
+    concat (-c copy, без перекодирования) и зацикливается как единый файл.
+
+    Кэш: .playlist.manifest.json — sha256 от списка треков
+    (имя+размер+mtime_ns); если состав не менялся, склейка не повторяется.
+    При любой неудаче возвращает "" — вызывающий код откатывается на
+    concat-файл (filelist:), чтобы склейка не могла сломать выбор источника.
+    """
+    pid = playlist["id"]
+    directory = playlist_dir(data_dir, pid)
+    if not directory:
+        return ""
+    entries: list[list] = []
+    for track in playlist["tracks"]:
+        full = os.path.abspath(os.path.join(directory, track))
+        if not os.path.isfile(full):
+            continue
+        st = os.stat(full)
+        entries.append([track, st.st_size, st.st_mtime_ns])
+    if not entries:
+        return ""
+    digest = hashlib.sha256(json.dumps(entries, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+    out_dir = os.path.join(data_dir, _USER_ROOT_NAME, pid)
+    os.makedirs(out_dir, exist_ok=True)
+    merged = os.path.join(out_dir, ".playlist.mp3")
+    manifest_path = os.path.join(out_dir, ".playlist.manifest.json")
+
+    # кэш-хит: состав треков не менялся, склеенный файл на месте и не пустой
+    try:
+        with open(manifest_path, encoding="utf-8") as fh:
+            cached = json.load(fh)
+        if cached.get("digest") == digest and os.path.isfile(merged) and os.path.getsize(merged) > 0:
+            return merged
+    except (OSError, ValueError):
+        pass
+
+    tmp = merged + ".tmp"
+    try:
+        m3u = build_concat_file(playlist, data_dir)
+        result = subprocess.run(
+            [
+                ffmpeg_bin,
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "concat",
+                "-safe",
+                "0",
+                "-i",
+                m3u,
+                "-c",
+                "copy",
+                "-y",
+                tmp,
+            ],
+            capture_output=True,
+            timeout=600,
+        )
+        if result.returncode != 0 or not os.path.isfile(tmp) or os.path.getsize(tmp) == 0:
+            tail = ""
+            if result.stderr:
+                tail = result.stderr[-300:].decode("utf-8", "replace")
+            log.warning("Не удалось склеить плейлист %s (rc=%s): %s", pid, result.returncode, tail)
+            return ""
+        os.replace(tmp, merged)
+        with open(manifest_path, "w", encoding="utf-8") as fh:
+            json.dump({"digest": digest, "tracks": entries}, fh, ensure_ascii=False)
+        return merged
+    except (OSError, subprocess.SubprocessError) as exc:
+        log.warning("Склейка плейлиста %s не удалась: %s", pid, exc)
+        return ""
+    finally:
+        try:
+            if os.path.isfile(tmp):
+                os.unlink(tmp)
+        except OSError:
+            pass
 
 
 def playlist_cover(data_dir: str, playlist_id: str) -> str:
