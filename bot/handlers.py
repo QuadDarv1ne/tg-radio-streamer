@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+from collections.abc import Iterable
 
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError
@@ -12,6 +13,7 @@ from aiogram.types import (
     BotCommand,
     CallbackQuery,
     ErrorEvent,
+    InaccessibleMessage,
     InlineKeyboardMarkup,
     Message,
     TelegramObject,
@@ -117,7 +119,7 @@ def stations_keyboard(
     )
 
 
-def favorites_keyboard(ids: list[str]) -> InlineKeyboardMarkup:
+def favorites_keyboard(ids: Iterable[str]) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup.model_validate(favorites_keyboard_dict(ids))
 
 
@@ -158,8 +160,17 @@ def platform_source_keyboard(
     )
 
 
-async def _edit_or_answer(message: Message, text: str, reply_markup: InlineKeyboardMarkup | None = None) -> None:
-    """Обновляет сообщение с кнопками; при ошибке Telegram шлёт новое."""
+async def _edit_or_answer(
+    message: Message | InaccessibleMessage, text: str, reply_markup: InlineKeyboardMarkup | None = None
+) -> None:
+    """Обновляет сообщение с кнопками; при ошибке Telegram шлёт новое.
+
+    aiogram 3.34 типизирует CallbackQuery.message как Message | InaccessibleMessage:
+    InaccessibleMessage — сообщение, удалённое из чата; редактировать/ответить
+    на него нельзя, молча выходим (кнопка всё равно гасится cb.answer()).
+    """
+    if isinstance(message, InaccessibleMessage):
+        return
     try:
         await message.edit_text(text, reply_markup=reply_markup)
     except TelegramBadRequest:
@@ -918,10 +929,10 @@ async def on_error(event: ErrorEvent) -> bool:
             exc_info=(type(exc), exc, exc.__traceback__),
         )
         text = "⚠️ Внутренняя ошибка (подробности в логах)"
-    message = event.update.message
+    message: Message | InaccessibleMessage | None = event.update.message
     if message is None and event.update.callback_query is not None:
         message = event.update.callback_query.message
-    if message is not None:
+    if message is not None and not isinstance(message, InaccessibleMessage):
         try:
             await message.answer(text)
         except Exception:  # noqa: BLE001

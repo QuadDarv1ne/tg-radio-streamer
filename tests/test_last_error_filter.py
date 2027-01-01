@@ -172,6 +172,37 @@ def test_last_error_real_error_after_swscaler(tmp_path) -> None:
     assert "Slave muxer" in proc.last_error
 
 
+def test_last_error_skips_nothing_written_summary(tmp_path) -> None:
+    """«Nothing was written into output file» — финальная сводкаtee при падении
+    процесса; настоящая причина строкой выше («Error opening output files»).
+    /status должен показывать причину, а не сводку."""
+    proc = _make_proc(
+        tmp_path,
+        [
+            "[out#0/flv @ 0x1] Error opening output rtmps://dc4-1.rtmp.t.me/s/1: Connection timed out",
+            "Error opening output files: Connection timed out",
+            "[out#0/tee @ 0x2] Nothing was written into output file, "
+            "because at least one of its streams received no packets.",
+        ],
+    )
+    assert "Connection timed out" in proc.last_error
+    assert "Nothing was written" not in proc.last_error
+
+
+def test_last_error_nothing_written_alone_is_noise(tmp_path) -> None:
+    """Если сводка — единственная строка сессии (процесс убит до записи),
+    last_error пуст: показывать нечего, настоящей ошибки в логе нет."""
+    proc = _make_proc(
+        tmp_path,
+        [
+            worker_mod._SESSION_MARKER,
+            "[out#0/tee @ 0x1] Nothing was written into output file, "
+            "because at least one of its streams received no packets.",
+        ],
+    )
+    assert proc.last_error == ""
+
+
 def test_last_error_empty_log(tmp_path) -> None:
     proc = _make_proc(tmp_path, [])
     assert proc.last_error == ""

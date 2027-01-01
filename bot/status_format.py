@@ -76,7 +76,7 @@ def format_status(st: dict[str, Any]) -> str:
     src_url = str(st.get("source", "?"))
     station = station_for_source(src_url)
     cover_id = st.get("cover_station") or (station.id if station else "")
-    video_line = VIDEO_MODE_TITLE.get(st.get("video_mode"), "?")
+    video_line = VIDEO_MODE_TITLE.get(str(st.get("video_mode")), "?")
     if st.get("video_mode") == "image" and cover_id:
         cover_st = STATION_BY_ID.get(str(cover_id))
         if cover_st:

@@ -246,6 +246,8 @@ class RemoteController(Controller):
             if isinstance(exc, TimeoutError) and method != "GET":
                 hint = " Запрос мог всё же выполниться — проверьте /status."
             raise ControllerError(f"воркер недоступен ({url}): {exc.__class__.__name__}.{hint}") from exc
+        # недостижимо: цикл всегда return или raise; строка — для mypy
+        raise ControllerError(f"воркер недоступен ({url}): неизвестная ошибка")
 
     async def status(self) -> dict[str, Any]:
         return await self._request("GET", "/status")

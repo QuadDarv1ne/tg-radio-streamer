@@ -8,9 +8,10 @@ from __future__ import annotations
 import os
 import sys
 from dataclasses import dataclass
+from typing import Any
 
 # slots доступен с Python 3.10; на Netlify-функциях legacy-рантайм python3.8.
-_STATION_DATACLASS: dict[str, object] = {"frozen": True}
+_STATION_DATACLASS: dict[str, Any] = {"frozen": True}
 if sys.version_info >= (3, 10):  # noqa: UP036
     _STATION_DATACLASS["slots"] = True
 

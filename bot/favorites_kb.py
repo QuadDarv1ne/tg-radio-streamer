@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 from .keyboards import _btn
@@ -9,7 +10,7 @@ from .station_select import short_station_title
 from .stations import STATION_BY_ID
 
 
-def favorites_keyboard(favorite_ids: list[str]) -> dict[str, Any]:
+def favorites_keyboard(favorite_ids: Iterable[str]) -> dict[str, Any]:
     rows: list[list[dict[str, str]]] = []
     row: list[dict[str, str]] = []
     for sid in favorite_ids:

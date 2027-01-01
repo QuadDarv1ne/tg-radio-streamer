@@ -19,7 +19,8 @@ from .proc_util import popen_flags
 def _try_psutil():
     """psutil, если установлен; иначе None (работаем на stdlib-fallback)."""
     try:
-        import psutil  # noqa: PLC0415
+        # psutil — необязательная зависимость; стабов типов нет
+        import psutil  # noqa: PLC0415  # type: ignore[import-untyped,import-not-found]
 
         return psutil
     except ImportError:

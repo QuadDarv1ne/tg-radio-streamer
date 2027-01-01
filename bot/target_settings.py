@@ -51,8 +51,9 @@ def format_target_settings(t: dict[str, Any], common_source: str) -> str:
 
 
 def format_preset_applied(name: str, preset_id: str, status: dict[str, Any]) -> str:
-    from .presets import get_preset
-
+    # get_preset уже импортирован на уровне модуля из streamer.presets:
+    # в bot.presets его нет — локальный импорт давал ImportError
+    # при применении пресета (sync-путь callback_commands).
     p = get_preset(preset_id)
     if p.video_size:
         params = f"{p.video_size} @ {p.video_fps} fps, {p.video_bitrate}"

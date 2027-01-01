@@ -12,6 +12,7 @@ import os
 import re
 import subprocess
 import time
+import typing
 from typing import Any
 
 import uvicorn
@@ -132,6 +133,11 @@ _FFMPEG_NOISE_RE = re.compile(
     # Строки-повторы ffmpeg («Last message repeated N times») — отсылка к
     # предыдущей строке, а не самостоятельное сообщение.
     r"|^Last message repeated \d+ times?$"
+    # Финальная сводка tee/flv при падении процесса: «Nothing was written into
+    # output file...» — следствие, а не причина; настоящая ошибка строкой выше
+    # («Error opening output files: ...», «Connection timed out»). Фильтр,
+    # чтобы /status показывал причину, а не малополезную сводку.
+    r"|Nothing was written into output file"
     # Маркер сессии, который мы пишем в лог при каждом спавне.
     r"|=== ffmpeg session started ==="
 )
@@ -182,7 +188,7 @@ class FFmpegProcess:
         self.restarts = 0
         self.stop_requested = False
         self.crashed = False
-        self._log_fh = None
+        self._log_fh: typing.IO[bytes] | None = None
         self.spawn_pid: int | None = None
         self._exit_code: int | None = None
         # mtime-кэш хвоста лога: /status и watchdog читают last_error каждый тик,
@@ -956,8 +962,11 @@ class StreamerWorker:
         if old:
             if old.is_running():
                 await old.stop()
-            elif getattr(old, "spawn_pid", None):
-                await kill_process_tree_async(old.spawn_pid)
+            else:
+                # getattr: заглушки FFmpegProcess в тестах могут не иметь spawn_pid
+                spawn_pid = getattr(old, "spawn_pid", None)
+                if spawn_pid:
+                    await kill_process_tree_async(spawn_pid)
             await old.release()
         # ротация: разросшийся лог прошлой сессии обрезаем до хвоста (LOG_MAX_MB),
         # логи старше LOG_MAX_AGE_DAYS дней удаляем
@@ -1051,10 +1060,11 @@ class StreamerWorker:
                 await self._stop_all_stream_procs()
                 await self._sync_enabled_streams(force=True)
             else:
-                proc = self.processes.pop(name, None)
-                if proc:
-                    await proc.stop()
-                    await proc.release()
+                stopped = self.processes.get(name)
+                if stopped is not None:
+                    del self.processes[name]
+                    await stopped.stop()
+                    await stopped.release()
             record(self.events, "stop_one", name=name)
         self._sync_data_mtimes()
         return self.status()

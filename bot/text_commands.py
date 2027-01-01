@@ -246,11 +246,13 @@ def handle_text_command(text: str, ctrl: SyncRemoteController | None) -> BotRepl
             )
         name = parts[0]
         check_name(name)
-        lines = 20
+        # не переиспользуем имя `lines` (выше в функции это list[str]):
+        # разное значение и тип в разных ветках путали mypy
+        n_lines = 20
         if len(parts) > 1 and parts[1].isdigit():
-            lines = min(int(parts[1]), 50)
+            n_lines = min(int(parts[1]), 50)
         c = require_controller(ctrl)
-        return BotReply(format_target_log(name, c.target_log(name, lines)))
+        return BotReply(format_target_log(name, c.target_log(name, n_lines)))
 
     if command == "/radio":
         st = ctrl.status() if ctrl else _offline_status()
