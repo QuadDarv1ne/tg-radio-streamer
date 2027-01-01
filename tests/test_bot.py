@@ -178,6 +178,61 @@ def test_on_error_generic_still_internal() -> None:
     assert "Внутренняя ошибка" in msg.answers[0]
 
 
+def test_on_error_callback_answers_query_not_message() -> None:
+    """Ошибка в колбэке: кнопка получает alert-ответ (иначе крутится до таймаута),
+    отдельное сообщение не шлётся."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from bot.controller import ControllerError
+    from bot.handlers import on_error
+
+    class _Callback:
+        def __init__(self) -> None:
+            self.answers: list[tuple[str, bool]] = []
+
+        async def answer(self, text: str, show_alert: bool = False) -> None:
+            self.answers.append((text, show_alert))
+
+    class _Message:
+        def __init__(self) -> None:
+            self.answers: list[str] = []
+
+        async def answer(self, text: str, **kwargs) -> None:
+            self.answers.append(text)
+
+    cq = _Callback()
+    msg = _Message()
+    event = SimpleNamespace(
+        exception=ControllerError("воркер недоступен"),
+        update=SimpleNamespace(message=msg, callback_query=cq),
+    )
+    asyncio.run(on_error(event))
+    assert cq.answers, "колбэк-кнопка должна получить ответ"
+    text, alert = cq.answers[0]
+    assert "воркер недоступен" in text
+    assert alert is True
+    assert not msg.answers, "отдельное сообщение при колбэке не нужно"
+
+
+def test_on_error_callback_answer_failure_does_not_raise() -> None:
+    """Если Telegram сам отказал на answer_callback_query — on_error не падает."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from bot.handlers import on_error
+
+    class _BadCallback:
+        async def answer(self, text: str, show_alert: bool = False) -> None:
+            raise RuntimeError("query is too old")
+
+    event = SimpleNamespace(
+        exception=RuntimeError("boom"),
+        update=SimpleNamespace(message=None, callback_query=_BadCallback()),
+    )
+    assert asyncio.run(on_error(event)) is True
+
+
 def test_cmd_logs_hint_uses_real_target_name() -> None:
     """Подсказка /logs подставляет реальную цель воркера, а не выдуманную tg-main."""
     import asyncio

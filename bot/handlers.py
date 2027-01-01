@@ -929,9 +929,16 @@ async def on_error(event: ErrorEvent) -> bool:
             exc_info=(type(exc), exc, exc.__traceback__),
         )
         text = "⚠️ Внутренняя ошибка (подробности в логах)"
+    # Колбэк-кнопку отвечаем СРАЗУ: иначе она крутится до таймаута клиента,
+    # а текст улетает отдельным сообщением и теряется в ленте.
+    cq = event.update.callback_query
+    if cq is not None:
+        try:
+            await cq.answer(text[:200], show_alert=True)
+        except Exception:  # noqa: BLE001
+            pass
+        return True
     message: Message | InaccessibleMessage | None = event.update.message
-    if message is None and event.update.callback_query is not None:
-        message = event.update.callback_query.message
     if message is not None and not isinstance(message, InaccessibleMessage):
         try:
             await message.answer(text)

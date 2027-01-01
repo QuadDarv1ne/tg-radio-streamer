@@ -455,6 +455,10 @@ def test_bundled_piano_playlist_present() -> None:
     base = root / "assets" / "playlists" / "piano"
     for track in piano["tracks"]:
         assert (base / track).is_file(), track
+    # у встроенного плейлиста есть обложка — она показывается на сайте
+    cover = base / "cover.jpg"
+    assert cover.is_file()
+    assert cover.read_bytes()[:3] == b"\xff\xd8\xff"  # JPEG magic
 
 
 def test_bundled_mp3_are_real_audio() -> None:
