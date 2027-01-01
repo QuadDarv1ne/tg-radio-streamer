@@ -205,15 +205,17 @@ def test_last_error_nothing_written_alone_is_noise(tmp_path) -> None:
 
 def test_last_error_skips_restart_trailer_noise(tmp_path) -> None:
     """Финальный шум убитого рестартом процесса («Error writing trailer»,
-    «Error closing file: Broken pipe») иногда попадает ПОСЛЕ маркера новой
-    сессии (гонка: старый процесс умирал во время спавна нового) и висел
-    в last_error живых эфиров — фильтруется."""
+    «Error closing file: Broken pipe», «All tee outputs failed») иногда
+    попадает ПОСЛЕ маркера новой сессии (гонка: старый процесс умирал во
+    время спавна нового) и висел в last_error живых эфиров — фильтруется."""
     proc = _make_proc(
         tmp_path,
         [
             worker_mod._SESSION_MARKER,
             "[out#0/tee @ 0x1] Error writing trailer: End of file",
             "[out#0/flv @ 0x2] Error closing file: Broken pipe",
+            "[out#0/flv @ 0x3] Error writing trailer: Broken pipe",
+            "[tee @ 0x4] All tee outputs failed.",
         ],
     )
     assert proc.last_error == ""

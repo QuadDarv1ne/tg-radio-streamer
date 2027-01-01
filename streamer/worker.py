@@ -139,12 +139,14 @@ _FFMPEG_NOISE_RE = re.compile(
     # чтобы /status показывал причину, а не малополезную сводку.
     r"|Nothing was written into output file"
     # Финальный шум убитого рестартом процесса: ffmpeg не успевает дописать
-    # trailer/закрыть сокет — «Error writing trailer: End of file»,
-    # «Error closing file: Broken pipe». Иногда попадают ПОСЛЕ маркера новой
-    # сессии (гонка: старый процесс умирал во время спавна нового) и висели
-    # в last_error всех эфиров при живых потоках.
-    r"|Error writing trailer: End of file"
-    r"|Error closing file: Broken pipe"
+    # trailer/закрыть сокет — «Error writing trailer: End of file/Broken pipe»,
+    # «Error closing file: Broken pipe», «All tee outputs failed». Иногда
+    # попадают ПОСЛЕ маркера новой сессии (гонка: старый процесс умирал во
+    # время спавна нового) и висели в last_error всех эфиров при живых
+    # потоках. Реальный сбой эти строки не скрывают: процесс при «All tee
+    # outputs failed» завершается, и watchdog рестартует группу с уведомлением.
+    r"|Error (?:writing trailer|closing file): (?:End of file|Broken pipe)"
+    r"|All tee outputs failed"
     # Маркер сессии, который мы пишем в лог при каждом спавне.
     r"|=== ffmpeg session started ==="
 )
