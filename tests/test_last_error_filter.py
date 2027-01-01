@@ -203,6 +203,35 @@ def test_last_error_nothing_written_alone_is_noise(tmp_path) -> None:
     assert proc.last_error == ""
 
 
+def test_last_error_skips_restart_trailer_noise(tmp_path) -> None:
+    """Финальный шум убитого рестартом процесса («Error writing trailer»,
+    «Error closing file: Broken pipe») иногда попадает ПОСЛЕ маркера новой
+    сессии (гонка: старый процесс умирал во время спавна нового) и висел
+    в last_error живых эфиров — фильтруется."""
+    proc = _make_proc(
+        tmp_path,
+        [
+            worker_mod._SESSION_MARKER,
+            "[out#0/tee @ 0x1] Error writing trailer: End of file",
+            "[out#0/flv @ 0x2] Error closing file: Broken pipe",
+        ],
+    )
+    assert proc.last_error == ""
+
+
+def test_last_error_real_error_after_trailer_noise(tmp_path) -> None:
+    """Реальная ошибка после trailer-шума показывается."""
+    proc = _make_proc(
+        tmp_path,
+        [
+            worker_mod._SESSION_MARKER,
+            "[out#0/tee @ 0x1] Error writing trailer: End of file",
+            "[tcp @ 0x2] Connection to tcp://dc4-1.rtmp.t.me:443 failed: Connection timed out",
+        ],
+    )
+    assert "Connection timed out" in proc.last_error
+
+
 def test_last_error_empty_log(tmp_path) -> None:
     proc = _make_proc(tmp_path, [])
     assert proc.last_error == ""
