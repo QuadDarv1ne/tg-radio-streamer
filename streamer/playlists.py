@@ -189,6 +189,10 @@ def build_merged_audio(playlist: dict, data_dir: str, ffmpeg_bin: str = "ffmpeg"
                 m3u,
                 "-c",
                 "copy",
+                # формат задаём явно: у временного имени .playlist.mp3.tmp
+                # расширение ".tmp" неизвестно ffmpeg, и muxer не инициализируется
+                "-f",
+                "mp3",
                 "-y",
                 tmp,
             ],
