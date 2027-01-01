@@ -21,7 +21,7 @@ from bot.source_verify import probe_radio_url
 from bot.station_health import effective_catalog_stations, load_health, run_station_probe
 from bot.stations import default_station, station_for_source
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from pydantic import BaseModel
 
 from .asyncio_util import install_windows_asyncio_log_filter, install_windows_proactor_exception_handler
@@ -179,6 +179,12 @@ def _trim_log_tail(path: str, keep_bytes: int) -> None:
         os.replace(tmp, path)
     except OSError:
         pass  # лог — вспомогательный файл, не мешаем спавну
+
+
+def _read_file_bytes(path: str) -> bytes:
+    """Прочитать файл целиком (для отдачи обложек плейлистов из control API)."""
+    with open(path, "rb") as fh:
+        return fh.read()
 
 
 class FFmpegProcess:
@@ -1743,7 +1749,28 @@ class StreamerWorker:
         @app.get("/playlists")
         async def playlists_list() -> dict:
             pls = list_playlists(self.cfg.data_dir)
+            # флаг наличия обложки: сайт по нему решает, запрашивать ли картинку
+            for pl in pls:
+                pl["cover"] = bool(playlist_cover(self.cfg.data_dir, str(pl.get("id", ""))))
             return {"ok": True, "playlists": pls, "current": self.source}
+
+        @app.get("/playlists/{pid}/cover")
+        async def playlist_cover_image(pid: str) -> Response:
+            # playlist_cover валидирует id (PLAYLIST_RE) — path traversal невозможен
+            path = playlist_cover(self.cfg.data_dir, pid)
+            if not path:
+                raise HTTPException(status_code=404, detail="Обложка плейлиста не найдена")
+            try:
+                data = await asyncio.to_thread(_read_file_bytes, path)
+            except OSError as exc:
+                raise HTTPException(status_code=404, detail=f"Обложка не читается: {exc}") from exc
+            media = {
+                ".jpg": "image/jpeg",
+                ".jpeg": "image/jpeg",
+                ".png": "image/png",
+                ".webp": "image/webp",
+            }.get(os.path.splitext(path)[1].lower(), "application/octet-stream")
+            return Response(content=data, media_type=media, headers={"Cache-Control": "public, max-age=3600"})
 
         @app.get("/favorites")
         async def favorites_list() -> dict:

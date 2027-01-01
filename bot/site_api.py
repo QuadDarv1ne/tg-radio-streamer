@@ -15,8 +15,8 @@ import re
 import secrets
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import PlainTextResponse
+from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
 from .controller import Controller, ControllerError
@@ -27,8 +27,11 @@ log = logging.getLogger(__name__)
 TOKEN_HEADER = "X-Control-Token"
 NO_WORKER = "воркер не подключён: CONTROL_URL не задан"
 
-# id плейлиста — имя папки на воркере: путь ломать нельзя (path traversal)
-PLAYLIST_ID_RE = re.compile(r"^[A-Za-z0-9_\-]{1,64}$")
+# id плейлиста — имя папки на воркере: путь ломать нельзя (path traversal).
+# Только строчные буквы — как в streamer.playlists.PLAYLIST_RE: иначе сайт
+# принимал бы "Piano", а воркер такой playlist:<id> не распознал бы и вернул
+# путаную ошибку «Источник должен быть http(s)://…».
+PLAYLIST_ID_RE = re.compile(r"^[a-z0-9_\-]{1,64}$")
 
 
 class StationBody(BaseModel):
@@ -197,6 +200,26 @@ def add_site_routes(app, cfg, controller: Controller) -> None:
                 raise HTTPException(status_code=404, detail=str(exc.detail)) from exc
             raise
         return {"ok": True, "playlist": body.playlist_id, "result": result}
+
+    @router.get("/playlist/cover")
+    async def playlist_cover(request: Request, playlist_id: str = Query(min_length=1, max_length=64)) -> Response:
+        token_ok(request)
+        worker_ready()
+        if not PLAYLIST_ID_RE.match(playlist_id):
+            raise HTTPException(status_code=400, detail="некорректный id плейлиста")
+        try:
+            data = await controller.playlist_cover(playlist_id)
+        except ControllerError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        # media-type определяем по магии байт: прокси не знает расширение файла
+        media = "application/octet-stream"
+        if data[:3] == b"\xff\xd8\xff":
+            media = "image/jpeg"
+        elif data[:8] == b"\x89PNG\r\n\x1a\n":
+            media = "image/png"
+        elif data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+            media = "image/webp"
+        return Response(content=data, media_type=media, headers={"Cache-Control": "public, max-age=3600"})
 
     @router.get("/settings")
     async def settings_get(request: Request) -> dict:

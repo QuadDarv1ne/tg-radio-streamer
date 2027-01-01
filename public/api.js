@@ -85,6 +85,21 @@ window.TGRadioApi = (() => {
   const playlists = () => request("/api/playlists");
   const setPlaylist = (playlistId) =>
     request("/api/playlist", { method: "POST", body: { playlist_id: playlistId } });
+
+  /* Обложка плейлиста — бинарный ответ, поэтому отдельно от request():
+     fetch с токеном → blob (или null, если обложки нет/нет доступа). */
+  const playlistCoverBlob = async (playlistId) => {
+    const headers = {};
+    const token = getToken();
+    if (token) headers["X-Control-Token"] = token;
+    try {
+      const resp = await fetch(`/api/playlist/cover?playlist_id=${encodeURIComponent(playlistId)}`, { headers });
+      if (!resp.ok) return null;
+      return await resp.blob();
+    } catch (_) {
+      return null;
+    }
+  };
   const getSettings = () => request("/api/settings");
   const updateSettings = (patch) => request("/api/settings", { method: "PUT", body: patch });
 
@@ -201,6 +216,7 @@ window.TGRadioApi = (() => {
     toggleFavorite,
     playlists,
     setPlaylist,
+    playlistCoverBlob,
     getSettings,
     updateSettings,
     fmtBytes,

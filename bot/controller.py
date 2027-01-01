@@ -88,6 +88,11 @@ class Controller(ABC):
     async def playlists(self) -> list[dict[str, Any]]:
         """Доступные музыкальные плейлисты [{id, title, tracks}]."""
 
+    async def playlist_cover(self, playlist_id: str) -> bytes:
+        """Обложка плейлиста (байты). По умолчанию не поддерживается —
+        Local/Remote переопределяют; Sync/Offline оставляют как есть."""
+        raise ControllerError("обложки плейлистов недоступны")
+
     @abstractmethod
     async def get_settings(self) -> dict[str, Any]:
         """Runtime-настройки качества эфира (audio_aac_bitrate, audio_loudnorm)."""
@@ -194,6 +199,18 @@ class LocalController(Controller):
         from streamer.playlists import list_playlists
 
         return list_playlists(self._worker.cfg.data_dir)
+
+    async def playlist_cover(self, playlist_id: str) -> bytes:
+        from streamer.playlists import playlist_cover as _playlist_cover
+
+        path = _playlist_cover(self._worker.cfg.data_dir, playlist_id)
+        if not path:
+            raise ControllerError("обложка плейлиста не найдена")
+        try:
+            with open(path, "rb") as fh:
+                return fh.read()
+        except OSError as exc:
+            raise ControllerError(f"обложка не читается: {exc}") from exc
 
     async def metrics_text(self) -> str:
         from streamer.metrics import render_prometheus
@@ -332,6 +349,21 @@ class RemoteController(Controller):
         data = await self._request("GET", "/playlists")
         items = data.get("playlists", [])
         return [row for row in items if isinstance(row, dict)] if isinstance(items, list) else []
+
+    async def playlist_cover(self, playlist_id: str) -> bytes:
+        """GET /playlists/<id>/cover — байты картинки, а не JSON."""
+        url = self._base + f"/playlists/{playlist_id}/cover"
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.get(url, headers=self._headers, timeout=self._timeout) as resp:
+                    data = await resp.read()
+                    if resp.status == 200:
+                        return data
+                    raise ControllerError(
+                        format_worker_http_error(resp.status, data[:200].decode("utf-8", "replace"), self._base)
+                    )
+        except (TimeoutError, aiohttp.ClientError) as exc:
+            raise ControllerError(f"воркер недоступен ({url}): {exc.__class__.__name__}") from exc
 
     async def metrics_text(self) -> str:
         """GET /metrics — текст Prometheus, а не JSON, поэтому отдельный запрос."""

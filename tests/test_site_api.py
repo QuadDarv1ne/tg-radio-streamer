@@ -265,6 +265,12 @@ class PlaylistCtrl(FakeController):
     async def playlists(self) -> list[dict[str, Any]]:
         return [dict(p) for p in self._pls]
 
+    async def playlist_cover(self, playlist_id: str) -> bytes:
+        self.calls.append(("playlist_cover", (playlist_id,)))
+        if playlist_id == "piano":
+            return b"\xff\xd8\xff\xe0JPEGDATA"  # JPEG magic
+        raise ControllerError("обложка плейлиста не найдена")
+
     async def set_source(self, url: str) -> dict[str, Any]:
         self.calls.append(("set_source", (url,)))
         self.source_now = url
@@ -343,6 +349,56 @@ def test_set_playlist_switches_source(monkeypatch) -> None:
 def test_set_playlist_rejects_bad_id(client: TestClient) -> None:
     resp = client.post("/api/playlist", json={"playlist_id": "../evil"}, headers=auth())
     assert resp.status_code == 400
+
+
+def test_playlist_cover_returns_image(monkeypatch) -> None:
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:ABC")
+    monkeypatch.setenv("CONTROL_URL", "http://worker.test")
+    monkeypatch.setenv("CONTROL_TOKEN", TOKEN)
+    import bot.webhook_app as wh
+
+    monkeypatch.setattr(wh, "make_controller", lambda cfg: PlaylistCtrl())
+    c = TestClient(create_webhook_app(BotConfig()))
+    resp = c.get("/api/playlist/cover", params={"playlist_id": "piano"}, headers=auth())
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("image/jpeg")
+    assert resp.content == b"\xff\xd8\xff\xe0JPEGDATA"
+    assert "max-age" in resp.headers.get("cache-control", "")
+
+
+def test_playlist_cover_missing_is_404(monkeypatch) -> None:
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:ABC")
+    monkeypatch.setenv("CONTROL_URL", "http://worker.test")
+    monkeypatch.setenv("CONTROL_TOKEN", TOKEN)
+    import bot.webhook_app as wh
+
+    monkeypatch.setattr(wh, "make_controller", lambda cfg: PlaylistCtrl())
+    c = TestClient(create_webhook_app(BotConfig()))
+    resp = c.get("/api/playlist/cover", params={"playlist_id": "ambient"}, headers=auth())
+    assert resp.status_code == 404
+
+
+def test_playlist_cover_rejects_bad_id(client: TestClient) -> None:
+    # заглавные буквы и path traversal — 400 (id сверяется с PLAYLIST_RE воркера);
+    # пустой и слишком длинный — 422 (отбиваются Query min/max_length раньше)
+    for bad in ("Piano", "../evil"):
+        resp = client.get("/api/playlist/cover", params={"playlist_id": bad}, headers=auth())
+        assert resp.status_code == 400, bad
+    for bad in ("", "a" * 65):
+        resp = client.get("/api/playlist/cover", params={"playlist_id": bad}, headers=auth())
+        assert resp.status_code == 422, bad
+
+
+def test_playlist_cover_requires_token(monkeypatch) -> None:
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:ABC")
+    monkeypatch.setenv("CONTROL_URL", "http://worker.test")
+    monkeypatch.setenv("CONTROL_TOKEN", TOKEN)
+    import bot.webhook_app as wh
+
+    monkeypatch.setattr(wh, "make_controller", lambda cfg: PlaylistCtrl())
+    c = TestClient(create_webhook_app(BotConfig()))
+    resp = c.get("/api/playlist/cover", params={"playlist_id": "piano"})
+    assert resp.status_code == 401
 
 
 def test_settings_get_and_put(client: TestClient, ctrl: FakeController) -> None:

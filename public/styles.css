@@ -390,6 +390,15 @@
     font-weight: 600;
   }
 
+  /* обложка плейлиста в карточке (stations.html) */
+  .playlist-cover {
+    width: 100%;
+    max-height: 160px;
+    object-fit: cover;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+  }
+
   .station-genre {
     color: var(--text-muted);
     font-size: 0.9rem;

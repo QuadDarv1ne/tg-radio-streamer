@@ -469,3 +469,81 @@ def test_no_zip_in_playlists_dir() -> None:
     base = Path(__file__).resolve().parent.parent / "assets" / "playlists"
     zips = [p.name for p in base.rglob("*.zip")]
     assert zips == []
+
+
+# ---------- control API: обложки плейлистов ----------
+
+
+def _api_worker(tmp_path: Path, token: str = "") -> Any:
+    from streamer.config import WorkerConfig
+    from streamer.worker import StreamerWorker
+
+    cfg = WorkerConfig()
+    cfg.data_dir = str(tmp_path)
+    cfg.control_token = token
+    return StreamerWorker(cfg)
+
+
+def test_api_playlists_have_cover_flag(tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+
+    d = _make_playlist(tmp_path, pid="withcover")
+    (d / "cover.jpg").write_bytes(b"\xff\xd8\xff\xe0fake")
+    _make_playlist(tmp_path, pid="nocover")
+    client = TestClient(_api_worker(tmp_path).build_api())
+    resp = client.get("/playlists")
+    assert resp.status_code == 200
+    covers = {p["id"]: p.get("cover") for p in resp.json()["playlists"]}
+    assert covers["withcover"] is True
+    assert covers["nocover"] is False
+
+
+def test_api_playlist_cover_endpoint(tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+
+    d = _make_playlist(tmp_path, pid="withcover")
+    (d / "cover.jpg").write_bytes(b"\xff\xd8\xff\xe0COVERBYTES")
+    client = TestClient(_api_worker(tmp_path).build_api())
+    resp = client.get("/playlists/withcover/cover")
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("image/jpeg")
+    assert resp.content == b"\xff\xd8\xff\xe0COVERBYTES"
+    assert "max-age" in resp.headers.get("cache-control", "")
+    # нет обложки → 404; неизвестный id → 404; path traversal → 404
+    assert client.get("/playlists/nocover/cover").status_code == 404
+    assert client.get("/playlists/ghost/cover").status_code == 404
+    assert client.get("/playlists/..%2F..%2Fetc/cover").status_code in (400, 404)
+
+
+def test_api_playlist_cover_requires_token(tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+
+    d = _make_playlist(tmp_path, pid="withcover")
+    (d / "cover.jpg").write_bytes(b"\xff\xd8\xff\xe0fake")
+    client = TestClient(_api_worker(tmp_path, token="secret").build_api())
+    assert client.get("/playlists/withcover/cover").status_code == 401
+    # со валидным токеном — 200
+    resp = client.get("/playlists/withcover/cover", headers={"X-Control-Token": "secret"})
+    assert resp.status_code == 200
+
+
+def test_local_controller_playlist_cover(tmp_path: Path) -> None:
+    """LocalController.reads обложку с диска; нет обложки — ControllerError."""
+    import asyncio
+
+    from bot.controller import ControllerError, LocalController
+    from streamer.config import WorkerConfig
+    from streamer.worker import StreamerWorker
+
+    d = _make_playlist(tmp_path, pid="withcover")
+    (d / "cover.png").write_bytes(b"\x89PNG\r\n\x1a\ndata")
+    cfg = WorkerConfig()
+    cfg.data_dir = str(tmp_path)
+    worker = StreamerWorker.__new__(StreamerWorker)
+    worker.cfg = cfg
+    ctrl = LocalController(worker)
+    assert asyncio.run(ctrl.playlist_cover("withcover")) == b"\x89PNG\r\n\x1a\ndata"
+    with pytest.raises(ControllerError):
+        asyncio.run(ctrl.playlist_cover("nocover"))
+    with pytest.raises(ControllerError):
+        asyncio.run(ctrl.playlist_cover("ghost"))

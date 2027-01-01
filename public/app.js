@@ -369,6 +369,9 @@
     const qState = document.getElementById("quality-state");
     if (!plCard || !qCard || !api) return;
 
+    // objectURL текущих обложек плейлистов — освобождаем при каждой перезагрузке списка
+    const playlistCoverUrls = [];
+
     const setPlState = (text, cls) => {
       if (!plState) return;
       plState.textContent = text || "";
@@ -400,6 +403,9 @@
       const pls = Array.isArray(data.playlists) ? data.playlists : [];
       plCard.hidden = false;
       if (plList) {
+        // предыдущие objectURL обложек освобождаем (иначе течёт память при перезагрузках)
+        for (const url of playlistCoverUrls) URL.revokeObjectURL(url);
+        playlistCoverUrls.length = 0;
         plList.replaceChildren();
         for (const pl of pls) {
           const entry = document.createElement("article");
@@ -411,6 +417,19 @@
           name.textContent = `🎵 ${pl.title || pl.id}`;
           head.append(name);
           entry.append(head);
+          if (pl.cover && window.TGRadioApi.hasToken()) {
+            const img = document.createElement("img");
+            img.className = "playlist-cover";
+            img.alt = "";
+            img.loading = "lazy";
+            entry.append(img);
+            api.playlistCoverBlob(pl.id).then((blob) => {
+              if (!blob) return;
+              const url = URL.createObjectURL(blob);
+              playlistCoverUrls.push(url);
+              img.src = url;
+            });
+          }
           const genre = document.createElement("div");
           genre.className = "station-genre";
           const count = Array.isArray(pl.tracks) ? pl.tracks.length : 0;
